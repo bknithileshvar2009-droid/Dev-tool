@@ -89,7 +89,7 @@ function withFsTimeout<T>(promise: Promise<T>, ms = 1800): Promise<T> {
 /**
  * Helper to prevent RTDB calls from hanging indefinitely when offline
  */
-function withRtdbTimeout<T>(promise: Promise<T>, ms = 4500): Promise<T> {
+function withRtdbTimeout<T>(promise: Promise<T>, ms = 9000): Promise<T> {
   return Promise.race([
     promise,
     new Promise<T>((_, reject) =>
@@ -690,7 +690,7 @@ export async function saveUserDashboardDetailed(
   } catch (rtdbErr: any) {
     errorMsg = rtdbErr instanceof Error ? rtdbErr.message : String(rtdbErr);
     lastSaveDashboardError = errorMsg;
-    console.error(`[Firebase RTDB Error] Write failed for UID: ${targetUid}:`, rtdbErr);
+    console.warn(`[Firebase RTDB Notice] Write slow/timed out for UID: ${targetUid} (using offline sync):`, rtdbErr);
   }
 
   // 2. Secondary Cloud Firestore mirror write (bounded by timeout so unprovisioned Firestore never hangs)

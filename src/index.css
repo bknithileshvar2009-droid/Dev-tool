@@ -109,7 +109,28 @@ body.zen-mode .widget-action-btn {
   visibility: hidden !important;
 }
 
-/* Fullscreen Mode (F11 / F) Responsive View */
+/* Fullscreen Mode (F11 / F) Responsive View & Dead Zone Elimination */
+:fullscreen, :-webkit-full-screen, :-moz-full-screen, :-ms-fullscreen,
+html:fullscreen, body:fullscreen, #app:fullscreen,
+.is-fullscreen, body.fullscreen-locked {
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  min-height: 100vh !important;
+  min-height: 100dvh !important;
+  max-height: 100vh !important;
+  margin: 0 !important;
+  margin-bottom: 0 !important;
+  padding: 12px !important;
+  overflow: hidden !important;
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  bottom: 0 !important;
+  right: 0 !important;
+  box-sizing: border-box !important;
+}
+
 body.fullscreen-locked .resize-handle,
 body.fullscreen-locked .drag-pill {
   display: none !important;

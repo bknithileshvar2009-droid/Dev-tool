@@ -1013,61 +1013,60 @@ export function computeLaptopFitCoordinates(
 ): Record<DashboardWidgetKey, { x: number; y: number; width: number; height: number }> {
   const sw = Math.max(1024, screenWidth);
   const sh = Math.max(650, screenHeight);
-  const pad = 24;
+  const pad = 12;
 
   // Center Hero Clock
-  const clockW = Math.min(560, sw * 0.45);
-  const clockH = Math.min(160, sh * 0.22);
+  const clockW = Math.min(580, sw * 0.46);
+  const clockH = Math.min(170, sh * 0.22);
   const clockX = Math.round((sw - clockW) / 2);
-  const clockY = pad + 15;
+  const clockY = pad + 4;
 
   // Exam Countdown (Flanking right or top right)
-  const cdW = Math.min(420, sw * 0.34);
+  const cdW = Math.min(440, sw * 0.34);
   const cdH = 160;
   const cdX = sw - cdW - pad;
   const cdY = clockY;
 
-  // Daily Register (Scratchpad) — Left main workspace
-  const regW = Math.min(440, sw * 0.35);
-  const regH = Math.min(320, sh * 0.44);
-  const regX = pad;
-  const regY = clockY + clockH + 16;
-
-  // Pomodoro Focus Timer — Center below clock
-  const pomoW = Math.min(340, sw * 0.28);
-  const pomoH = 220;
-  const pomoX = Math.round((sw - pomoW) / 2);
-  const pomoY = clockY + clockH + 16;
-
-  // Tasks & Habits — Right side below countdown
-  const taskW = Math.min(380, sw * 0.32);
-  const taskH = Math.min(260, sh * 0.36);
-  const taskX = sw - taskW - pad;
-  const taskY = cdY + cdH + 16;
-
-  // Motivation Quote Banner — Bottom dock center
-  const motW = Math.min(520, sw * 0.45);
-  const motH = 90;
-  const motX = Math.round((sw - motW) / 2);
-  const motY = sh - motH - pad;
-
-  // Centum Badge Name Widget — Above or below clock
+  // Centum Badge Name Widget — Top Left
   const nameW = 380;
   const nameH = 80;
   const nameX = pad;
   const nameY = clockY;
 
-  // Notification / Routine Schedule
-  const notifW = 360;
-  const notifH = 140;
-  const notifX = pad;
-  const notifY = regY + regH + 16;
+  // Daily Register (Scratchpad) — Left main workspace stretching down
+  const regW = Math.min(440, sw * 0.35);
+  const regY = clockY + clockH + 12;
+  const notifH = 130;
+  const regH = Math.max(220, sh - regY - notifH - pad - 12);
+  const regX = pad;
 
-  // Calendar
-  const calW = 280;
-  const calH = 240;
+  // Notification / Routine Schedule below Scratchpad
+  const notifW = regW;
+  const notifX = pad;
+  const notifY = regY + regH + 12;
+
+  // Pomodoro Focus Timer — Center below clock
+  const pomoW = Math.min(360, sw * 0.28);
+  const pomoH = 220;
+  const pomoX = Math.round((sw - pomoW) / 2);
+  const pomoY = regY;
+
+  // Motivation Quote Banner — Bottom dock center
+  const motW = Math.min(540, sw * 0.46);
+  const motH = 85;
+  const motX = Math.round((sw - motW) / 2);
+  const motY = sh - motH - pad;
+
+  // Tasks & Habits — Right side below countdown
+  const taskW = Math.min(400, sw * 0.32);
+  const calW = Math.min(380, sw * 0.32);
+  const calH = Math.min(240, sh * 0.35);
   const calX = sw - calW - pad;
   const calY = sh - calH - pad;
+
+  const taskY = cdY + cdH + 12;
+  const taskH = Math.max(200, calY - taskY - 12);
+  const taskX = sw - taskW - pad;
 
   return {
     clock: { x: clockX, y: clockY, width: Math.round(clockW), height: Math.round(clockH) },
@@ -1080,7 +1079,7 @@ export function computeLaptopFitCoordinates(
     notification: { x: Math.round(notifX), y: Math.round(notifY), width: Math.round(notifW), height: Math.round(notifH) },
     calendar: { x: Math.round(calX), y: Math.round(calY), width: Math.round(calW), height: Math.round(calH) },
     breakStats: { x: Math.round(taskX), y: Math.round(taskY + taskH + 12), width: Math.round(taskW), height: 180 },
-    studyTracker: { x: Math.round(sw * 0.2), y: Math.round(sh * 0.25), width: Math.min(680, Math.round(sw * 0.6)), height: Math.min(500, Math.round(sh * 0.55)) },
+    studyTracker: { x: Math.round(sw * 0.15), y: Math.round(sh * 0.15), width: Math.min(760, Math.round(sw * 0.7)), height: Math.min(580, Math.round(sh * 0.75)) },
   };
 }
 

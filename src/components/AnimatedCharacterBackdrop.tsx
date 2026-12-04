@@ -6,6 +6,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { CanvasThemeType, AnimationControlsConfig } from '../utils/visualStudioData';
 import { Loader2, AlertCircle, X, RotateCcw } from 'lucide-react';
+import { calculateSolarTimes, fetchLiveWeather, SolarTimes } from '../utils/solarWeather';
 
 export const VERIFIED_DEFAULT_WALLPAPER = '/wallpapers/jp_tokyo_cyberpunk.jpg';
 
@@ -23,6 +24,7 @@ interface AnimatedCharacterBackdropProps {
   controls?: Partial<AnimationControlsConfig>;
   activeThemeId?: string;
   onWallpaperFallback?: (fallbackUrl: string) => void;
+  solarThemeOverride?: 'auto' | 'light' | 'dark';
 }
 
 interface Particle {
@@ -35,6 +37,14 @@ interface Particle {
   color: string;
   maxLife: number;
   life: number;
+}
+
+interface Star {
+  x: number;
+  y: number;
+  size: number;
+  twinkleSpeed: number;
+  phase: number;
 }
 
 export default function AnimatedCharacterBackdrop({
@@ -50,6 +60,7 @@ export default function AnimatedCharacterBackdrop({
   scaling = 'cover',
   controls,
   onWallpaperFallback,
+  solarThemeOverride = 'auto',
 }: AnimatedCharacterBackdropProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [videoFailed, setVideoFailed] = useState(false);
@@ -61,9 +72,54 @@ export default function AnimatedCharacterBackdrop({
   const [errorInfo, setErrorInfo] = useState<{ message: string; failedUrl: string } | null>(null);
   const [isCrossfading, setIsCrossfading] = useState<boolean>(false);
 
+  // Solar & Weather State
+  const [solarData, setSolarData] = useState<SolarTimes>(() => calculateSolarTimes());
+  const [coords, setCoords] = useState<{ lat: number; lng: number }>({ lat: 13.0827, lng: 80.2707 });
+
+  // Geolocation & Weather Fetching + Visibility Change & Minute Recalculation
+  useEffect(() => {
+    const updateSolar = () => {
+      const next = calculateSolarTimes(new Date(), coords.lat, coords.lng);
+      setSolarData(prev => ({ ...next, weatherCondition: prev.weatherCondition }));
+    };
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          setCoords({ lat, lng });
+          updateSolar();
+          fetchLiveWeather(lat, lng).then((weather) => {
+            setSolarData((prev) => ({ ...prev, weatherCondition: weather }));
+          });
+        },
+        () => {
+          updateSolar();
+        },
+        { timeout: 10000, maximumAge: 600000 }
+      );
+    }
+
+    // Update solar position every 60 seconds
+    const interval = setInterval(updateSolar, 60000);
+
+    // Immediate recalculation on tab visibility resume
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        updateSolar();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [coords.lat, coords.lng]);
+
   // Preload and validate wallpaper when wallpaperUrl prop changes
   useEffect(() => {
-    // If no wallpaper is desired (pure canvas / dark theme)
     if (!wallpaperUrl) {
       setActiveImageSrc('');
       setIsLoading(false);
@@ -71,7 +127,6 @@ export default function AnimatedCharacterBackdrop({
       return;
     }
 
-    // If target URL is already the active source, nothing to do
     if (wallpaperUrl === activeImageSrc && !errorInfo) {
       return;
     }
@@ -96,12 +151,10 @@ export default function AnimatedCharacterBackdrop({
     img.onerror = () => {
       if (isCancelled) return;
       setIsLoading(false);
-      // Keep previous working wallpaper, do not blank out screen
       setErrorInfo({
         message: 'Could not load requested wallpaper image.',
         failedUrl: wallpaperUrl,
       });
-      // If we don't even have a valid current wallpaper, fall back to verified default
       if (!activeImageSrc) {
         setActiveImageSrc(VERIFIED_DEFAULT_WALLPAPER);
       }
@@ -112,7 +165,6 @@ export default function AnimatedCharacterBackdrop({
     };
   }, [wallpaperUrl]);
 
-  // Retry loading current wallpaper
   const handleRetry = useCallback(() => {
     if (!errorInfo) return;
     const targetUrl = errorInfo.failedUrl;
@@ -120,7 +172,6 @@ export default function AnimatedCharacterBackdrop({
     setIsLoading(true);
 
     const retryImg = new Image();
-    // Append timestamp cache-buster if external URL
     const cacheBuster = targetUrl.startsWith('http')
       ? `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}t=${Date.now()}`
       : targetUrl;
@@ -142,7 +193,6 @@ export default function AnimatedCharacterBackdrop({
     };
   }, [errorInfo]);
 
-  // Fallback to verified local wallpaper
   const handleUseDefault = useCallback(() => {
     setErrorInfo(null);
     setActiveImageSrc(VERIFIED_DEFAULT_WALLPAPER);
@@ -157,7 +207,7 @@ export default function AnimatedCharacterBackdrop({
   const speed = controls?.speed ?? 1.0;
   const energyColor = controls?.energyColor;
 
-  // Clean atmospheric particle canvas simulation
+  // True Real-Time Astronomical Solar System Engine & Atmosphere Canvas Simulation
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -167,11 +217,24 @@ export default function AnimatedCharacterBackdrop({
     let animId: number;
     let particles: Particle[] = [];
     let matrixCols: number[] = [];
+    let stars: Star[] = [];
 
     const handleResize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
       particles = [];
+      stars = [];
+
+      // Generate background twinkling stars for nighttime
+      for (let i = 0; i < 85; i++) {
+        stars.push({
+          x: Math.random() * canvas.width,
+          y: Math.random() * (canvas.height * 0.7),
+          size: Math.random() * 2 + 0.5,
+          twinkleSpeed: Math.random() * 0.03 + 0.01,
+          phase: Math.random() * Math.PI * 2,
+        });
+      }
 
       if (canvasTheme === 'matrix' || canvasTheme === 'digital-rain') {
         const cols = Math.floor(canvas.width / 20);
@@ -220,39 +283,140 @@ export default function AnimatedCharacterBackdrop({
     window.addEventListener('resize', handleResize);
 
     let lastTime = performance.now();
+    let currentSunX = solarData.sunPosition.x * window.innerWidth;
+    let currentSunY = solarData.sunPosition.y * window.innerHeight;
 
     const render = (now: number) => {
-      const dt = Math.min(32, now - lastTime) / 16;
-      lastTime = now;
-
-      if (!isAnimated) {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      // Throttle rendering when tab is hidden to save battery & CPU
+      if (document.hidden) {
         animId = requestAnimationFrame(render);
         return;
       }
 
+      const dt = Math.min(32, now - lastTime) / 16;
+      lastTime = now;
+
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      // Atmospheric Code Stream / Matrix
+      // Smooth interpolation (lerp) towards target solar coordinates (Zero Jumping)
+      const targetSunX = solarData.sunPosition.x * canvas.width;
+      const targetSunY = solarData.sunPosition.y * canvas.height;
+      currentSunX += (targetSunX - currentSunX) * 0.06 * dt;
+      currentSunY += (targetSunY - currentSunY) * 0.06 * dt;
+
+      // Altitude-driven atmosphere & celestial rendering
+      const alt = solarData.sunAltitude; // -90 to +90 degrees
+
+      if (alt <= 0) {
+        // Nighttime or Deep Twilight Sky Gradient & Twinkling Stars
+        const twilightOpacity = Math.max(0, Math.min(1, (alt + 6) / 6)); // twilight glow near horizon
+        const nightGrad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        nightGrad.addColorStop(0, '#020617');
+        nightGrad.addColorStop(0.6, '#0f172a');
+        nightGrad.addColorStop(1, twilightOpacity > 0 ? '#fb923c' : '#1e1b4b');
+        ctx.fillStyle = nightGrad;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Twinkling Stars (opacity scaled by darkness)
+        const starOpacity = Math.max(0.2, 1.0 - (alt + 18) / 18);
+        stars.forEach((star) => {
+          star.phase += star.twinkleSpeed * dt;
+          const twinkleAlpha = (0.3 + 0.7 * Math.abs(Math.sin(star.phase))) * starOpacity;
+          ctx.beginPath();
+          ctx.arc(star.x, star.y, star.size, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 255, 255, ${twinkleAlpha})`;
+          ctx.fill();
+        });
+
+        // Glowing Moon (altitude-positioned)
+        const moonX = currentSunX;
+        const moonY = Math.max(70, currentSunY);
+        const moonGlow = ctx.createRadialGradient(moonX, moonY, 5, moonX, moonY, 70);
+        moonGlow.addColorStop(0, 'rgba(226, 232, 240, 0.3)');
+        moonGlow.addColorStop(1, 'rgba(226, 232, 240, 0)');
+        ctx.fillStyle = moonGlow;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, 70, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, 24, 0, Math.PI * 2);
+        ctx.fillStyle = '#f8fafc';
+        ctx.shadowBlur = 25;
+        ctx.shadowColor = '#cbd5e1';
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      } else {
+        // Daytime / Golden Hour / Midday Sky Atmosphere
+        const isGoldenHour = alt > 0 && alt < 15;
+        const dayGrad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        if (isGoldenHour) {
+          dayGrad.addColorStop(0, '#f97316'); // Warm sunrise/sunset amber
+          dayGrad.addColorStop(0.5, '#fb923c');
+          dayGrad.addColorStop(1, '#38bdf8');
+        } else {
+          dayGrad.addColorStop(0, '#0284c7'); // Clear midday blue sky
+          dayGrad.addColorStop(0.5, '#38bdf8');
+          dayGrad.addColorStop(1, '#e0f2fe');
+        }
+        ctx.fillStyle = dayGrad;
+        ctx.globalAlpha = isGoldenHour ? 0.35 : 0.2;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.globalAlpha = 1.0;
+
+        // Radiant Sun Body along 24h Arc
+        const sunX = currentSunX;
+        const sunY = currentSunY;
+        const sunRays = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 100);
+        sunRays.addColorStop(0, isGoldenHour ? 'rgba(251, 191, 36, 0.7)' : 'rgba(253, 224, 71, 0.6)');
+        sunRays.addColorStop(0.5, 'rgba(251, 191, 36, 0.25)');
+        sunRays.addColorStop(1, 'rgba(251, 191, 36, 0)');
+        ctx.fillStyle = sunRays;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 100, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, 28, 0, Math.PI * 2);
+        ctx.fillStyle = isGoldenHour ? '#fde047' : '#fef08a';
+        ctx.shadowBlur = 40;
+        ctx.shadowColor = isGoldenHour ? '#f97316' : '#f59e0b';
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      // Weather Atmospheric Overlay (Clouds / Mist)
+      if (solarData.weatherCondition.isCloudy || solarData.weatherCondition.isRainy) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        const cloudDrift = (now * 0.015) % canvas.width;
+        ctx.beginPath();
+        ctx.ellipse(cloudDrift - 100, 110, 320, 55, 0, 0, Math.PI * 2);
+        ctx.ellipse(cloudDrift + 380, 160, 480, 75, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Atmospheric Code Stream / Matrix / Particles
       if (canvasTheme === 'matrix' || canvasTheme === 'digital-rain') {
-        ctx.fillStyle = 'rgba(0, 240, 255, 0.65)';
-        ctx.font = '12px "JetBrains Mono", monospace';
-        const characters = '0123456789ABCDEF<>/*+~-';
+        if (isAnimated) {
+          ctx.fillStyle = 'rgba(0, 240, 255, 0.65)';
+          ctx.font = '12px "JetBrains Mono", monospace';
+          const characters = '0123456789ABCDEF<>/*+~-';
 
-        for (let i = 0; i < matrixCols.length; i++) {
-          const char = characters.charAt(Math.floor(Math.random() * characters.length));
-          const x = i * 20;
-          const y = matrixCols[i];
+          for (let i = 0; i < matrixCols.length; i++) {
+            const char = characters.charAt(Math.floor(Math.random() * characters.length));
+            const x = i * 20;
+            const y = matrixCols[i];
 
-          ctx.fillText(char, x, y);
+            ctx.fillText(char, x, y);
 
-          if (y > canvas.height && Math.random() > 0.985) {
-            matrixCols[i] = 0;
-          } else {
-            matrixCols[i] += 10 * speed * dt;
+            if (y > canvas.height && Math.random() > 0.985) {
+              matrixCols[i] = 0;
+            } else {
+              matrixCols[i] += 10 * speed * dt;
+            }
           }
         }
-      } else if (particles.length > 0) {
+      } else if (particles.length > 0 && isAnimated) {
         for (let i = 0; i < particles.length; i++) {
           const p = particles[i];
           p.x += p.vx * dt;
@@ -288,7 +452,7 @@ export default function AnimatedCharacterBackdrop({
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
     };
-  }, [canvasTheme, isAnimated, intensity, speed, energyColor]);
+  }, [canvasTheme, isAnimated, intensity, speed, energyColor, solarData]);
 
   return (
     <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none select-none z-0">
@@ -322,7 +486,6 @@ export default function AnimatedCharacterBackdrop({
             filter: `blur(${blur}px) brightness(${brightness}%) saturate(${saturation}%)`,
           }}
           onError={() => {
-            // If active image unexpectedly fails after mounting, fall back to previous or local default
             if (activeImageSrc !== VERIFIED_DEFAULT_WALLPAPER) {
               setActiveImageSrc(VERIFIED_DEFAULT_WALLPAPER);
             }
@@ -351,6 +514,16 @@ export default function AnimatedCharacterBackdrop({
           background: 'radial-gradient(circle at center, transparent 35%, rgba(0,0,0,0.7) 100%)',
         }}
       />
+
+      {/* ================= REAL-TIME SOLAR & WEATHER STATUS BADGE ================= */}
+      <div className="absolute bottom-4 left-4 z-20 pointer-events-auto bg-black/40 backdrop-blur-md border border-white/10 text-white px-3.5 py-1.5 rounded-full text-xs flex items-center gap-2 shadow-lg">
+        <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: solarData.isDaytime ? '#fbbf24' : '#818cf8' }} />
+        <span className="font-medium">{solarData.weatherCondition.text}</span>
+        <span className="text-white/60">·</span>
+        <span className="text-white/80">{Math.round(solarData.sunAltitude)}° Alt</span>
+        <span className="text-white/60">·</span>
+        <span className="text-white/80">{Math.round(solarData.weatherCondition.temperature)}°C</span>
+      </div>
 
       {/* ================= LOADING INDICATOR ================= */}
       {isLoading && (

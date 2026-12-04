@@ -409,6 +409,7 @@ export interface PersonalizationConfig {
   widgetRadius: 'normal' | 'smooth' | 'pill';
   layoutPreset: 'compact' | 'balanced' | 'spacious';
   reducedMotion: boolean;
+  solarThemeOverride: 'auto' | 'light' | 'dark';
 }
 
 export const DEFAULT_PERSONALIZATION: PersonalizationConfig = {
@@ -418,6 +419,7 @@ export const DEFAULT_PERSONALIZATION: PersonalizationConfig = {
   widgetRadius: 'smooth',
   layoutPreset: 'balanced',
   reducedMotion: false,
+  solarThemeOverride: 'auto',
 };
 
 interface DashboardConfig {
@@ -3697,6 +3699,8 @@ export default function App() {
         (document as any).msFullscreenElement
       );
       setIsFullscreen(isCurrentlyFullscreen);
+      applyLaptopFitLayout();
+      window.dispatchEvent(new Event('resize'));
       if (!isCurrentlyFullscreen && focusSessionState === 'running') {
         const exitTime = Date.now();
         setFullscreenExitTimestamp(exitTime);
@@ -3715,7 +3719,7 @@ export default function App() {
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
     };
-  }, [focusSessionState]);
+  }, [focusSessionState, applyLaptopFitLayout]);
 
   const requestFullscreenStudy = async () => {
     try {
@@ -4744,8 +4748,8 @@ export default function App() {
         let nx = e.clientX - state.startX;
         let ny = e.clientY - state.startY;
 
-        nx = Math.max(10, Math.min(window.innerWidth - el.offsetWidth - 10, nx));
-        ny = Math.max(10, Math.min(window.innerHeight - el.offsetHeight - 10, ny));
+        nx = Math.max(4, Math.min(window.innerWidth - el.offsetWidth - 4, nx));
+        ny = Math.max(4, Math.min(window.innerHeight - el.offsetHeight - 4, ny));
 
         el.style.left = `${nx}px`;
         el.style.top = `${ny}px`;
@@ -5222,6 +5226,7 @@ export default function App() {
         scaling={config.wallpaperScaling || 'cover'}
         controls={config.animationControls}
         activeThemeId={config.activeThemeId}
+        solarThemeOverride={config.personalization.solarThemeOverride || 'auto'}
         onWallpaperFallback={fallbackUrl => {
           updateConfig(prev => ({
             ...prev,
@@ -8752,6 +8757,38 @@ export default function App() {
                     </button>
                   ))}
                 </div>
+              </div>
+            </div>
+
+            {/* Samsung Solar Sky & Light/Dark Mode Synchronizer */}
+            <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-semibold text-white text-xs">Samsung Solar & Light/Dark Mode</div>
+                  <div className="text-[10px] text-white/50">Automatic day/night solar sync or manual override</div>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold">SOLAR 24H</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                {[
+                  { id: 'auto', label: 'Auto (Solar)' },
+                  { id: 'light', label: 'Light Mode' },
+                  { id: 'dark', label: 'Dark Mode' },
+                ].map(mode => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => updateConfig(p => ({ ...p, personalization: { ...p.personalization, solarThemeOverride: mode.id as any } }))}
+                    className={`p-2 rounded-xl border text-center transition cursor-pointer ${
+                      (config.personalization.solarThemeOverride || 'auto') === mode.id
+                        ? 'bg-amber-500/25 border-amber-400 text-amber-300 font-bold'
+                        : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
               </div>
             </div>
 
