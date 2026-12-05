@@ -61,18 +61,30 @@ try {
   setLogLevel('silent');
 } catch {}
 
-// Initialize Firestore with persistentLocalCache for offline support
-export const db = initializeFirestore(app, {
-  localCache: persistentLocalCache({
-    tabManager: persistentMultipleTabManager(),
-  }),
-}, customDbId);
+// Initialize Firestore with safe fallback if already initialized or IndexedDB is unavailable in iframe
+export const db = (() => {
+  try {
+    return initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    }, customDbId);
+  } catch {
+    return customDbId ? getFirestore(app, customDbId) : getFirestore(app);
+  }
+})();
 
 // Initialize Firebase Auth
 export const auth = getAuth(app);
 
-// Initialize Realtime Database
-export const rtdb = getDatabase(app, configAny.databaseURL || "https://gen-lang-client-0079533925-default-rtdb.firebaseio.com");
+// Initialize Realtime Database using configured URL or project-matched fallback
+const defaultRtdbUrl =
+  configAny.databaseURL ||
+  (configAny.projectId
+    ? `https://${configAny.projectId}-default-rtdb.firebaseio.com`
+    : 'https://gen-lang-client-0494928626-default-rtdb.firebaseio.com');
+
+export const rtdb = getDatabase(app, defaultRtdbUrl);
 
 /**
  * Helper to prevent Firestore calls from hanging indefinitely when Firestore (default) DB is unprovisioned or offline
@@ -1681,7 +1693,7 @@ export async function saveStudySessionRecordDetailed(
   } catch (err: any) {
     rtdbError = err instanceof Error ? err.message : String(err);
     lastSaveStudySessionError = rtdbError;
-    console.error(`[Firebase RTDB Error] Failed to save study session ${record.sessionId}:`, err);
+    console.warn(`[Firebase RTDB] Study session ${record.sessionId} write deferred/timed out:`, err);
   }
 
   // 2. Cloud Firestore mirror (bounded by fast timeout so it never hangs)

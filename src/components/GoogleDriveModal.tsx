@@ -152,13 +152,14 @@ export default function GoogleDriveModal({
       return;
     }
     setManualBackupInProgress(true);
+    setRestoreError(null);
     try {
       await onBackupNow();
       setStatusMessage('Manual backup completed successfully! Stored in APES_AI_Master_Backup.json on Google Drive.');
       setTimeout(() => setStatusMessage(null), 4000);
     } catch (err: any) {
       console.error('Manual backup error:', err);
-      alert(`Backup failed: ${err.message || 'Unable to store backup in Google Drive'}`);
+      setRestoreError(`Backup failed: ${err.message || 'Unable to store backup in Google Drive'}`);
     } finally {
       setManualBackupInProgress(false);
     }
@@ -205,6 +206,7 @@ export default function GoogleDriveModal({
     if (!accessToken || !newFolderName.trim()) return;
 
     setCreatingFolder(true);
+    setFileError(null);
     try {
       const parentId = currentFolderId === 'root' ? undefined : currentFolderId;
       await createGoogleDriveFolder(accessToken, newFolderName.trim(), parentId);
@@ -214,7 +216,7 @@ export default function GoogleDriveModal({
       setTimeout(() => setStatusMessage(null), 3500);
       loadFiles(accessToken, currentFolderId, searchQuery);
     } catch (err: any) {
-      alert(`Folder creation failed: ${err.message}`);
+      setFileError(`Folder creation failed: ${err.message || 'Unknown error'}`);
     } finally {
       setCreatingFolder(false);
     }
@@ -225,6 +227,7 @@ export default function GoogleDriveModal({
     if (!accessToken || !newFileName.trim()) return;
 
     setUploadingFile(true);
+    setFileError(null);
     try {
       const parentId = currentFolderId === 'root' ? undefined : currentFolderId;
       await uploadGoogleDriveFile(
@@ -241,7 +244,7 @@ export default function GoogleDriveModal({
       setTimeout(() => setStatusMessage(null), 3500);
       loadFiles(accessToken, currentFolderId, searchQuery);
     } catch (err: any) {
-      alert(`File save failed: ${err.message}`);
+      setFileError(`File save failed: ${err.message || 'Unknown error'}`);
     } finally {
       setUploadingFile(false);
     }
@@ -252,6 +255,7 @@ export default function GoogleDriveModal({
     if (!accessToken || !fileToDelete) return;
 
     setDeletingFile(true);
+    setFileError(null);
     try {
       await deleteGoogleDriveFile(accessToken, fileToDelete.id);
       setStatusMessage(`Deleted "${fileToDelete.name}" from Google Drive.`);
@@ -261,7 +265,8 @@ export default function GoogleDriveModal({
         loadFiles(accessToken, currentFolderId, searchQuery);
       }
     } catch (err: any) {
-      alert(`Deletion failed: ${err.message}`);
+      setFileError(`Deletion failed: ${err.message || 'Unknown error'}`);
+      setFileToDelete(null);
     } finally {
       setDeletingFile(false);
     }
@@ -588,16 +593,26 @@ export default function GoogleDriveModal({
                     </div>
                   </div>
 
+                  {fileError && (
+                    <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs flex items-center justify-between gap-2">
+                      <span>{fileError}</span>
+                      <button
+                        type="button"
+                        onClick={() => setFileError(null)}
+                        className="text-rose-300/80 hover:text-rose-200 px-1"
+                        aria-label="Dismiss error"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+
                   {/* File List */}
                   <div className="space-y-1 max-h-[50vh] overflow-y-auto">
                     {loadingFiles ? (
                       <div className="py-12 text-center text-slate-400 text-xs flex flex-col items-center gap-2">
                         <div className="w-5 h-5 border-2 border-cyan-500 border-t-transparent rounded-full animate-spin" />
                         <span>Loading Google Drive...</span>
-                      </div>
-                    ) : fileError ? (
-                      <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs">
-                        {fileError}
                       </div>
                     ) : files.length === 0 ? (
                       <div className="py-12 text-center text-slate-500 text-xs">

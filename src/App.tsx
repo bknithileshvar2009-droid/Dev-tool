@@ -958,6 +958,28 @@ export default function App() {
     } catch {}
   }, []);
 
+  const [skyMode, setSkyMode] = useState<'live' | 'fast'>(() => {
+    try {
+      return (localStorage.getItem('apes_sky_mode') as 'live' | 'fast') || 'live';
+    } catch { return 'live'; }
+  });
+
+  const [pureBlack, setPureBlack] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('apes_pure_black') === 'true';
+    } catch { return false; }
+  });
+
+  const handleToggleSkyMode = useCallback((mode: 'live' | 'fast') => {
+    setSkyMode(mode);
+    try { localStorage.setItem('apes_sky_mode', mode); } catch {}
+  }, []);
+
+  const handleTogglePureBlack = useCallback((val: boolean) => {
+    setPureBlack(val);
+    try { localStorage.setItem('apes_pure_black', String(val)); } catch {}
+  }, []);
+
   const markLocalUpdateRef = useRef<() => void>(() => {});
   const _markLocalUpdate = useCallback(() => {
     markLocalUpdateRef.current();
@@ -5206,7 +5228,7 @@ export default function App() {
       id="app"
       onContextMenu={handleContextMenu}
       onClick={handleDashboardClick}
-      className={`relative w-screen h-screen min-h-screen h-[100dvh] overflow-hidden select-none bg-[#030407] text-slate-100 ${
+      className={`relative w-screen h-screen min-h-screen h-[100dvh] overflow-hidden select-none bg-transparent text-slate-100 ${
         isFullscreen ? 'is-fullscreen' : ''
       } ${
         isPlacementModeActive ? 'cursor-crosshair' : !config.optionalFeatures.widgetCustomization ? 'cursor-default' : ''
@@ -5227,6 +5249,8 @@ export default function App() {
         controls={config.animationControls}
         activeThemeId={config.activeThemeId}
         solarThemeOverride={config.personalization.solarThemeOverride || 'auto'}
+        skyMode={skyMode}
+        pureBlack={pureBlack}
         onWallpaperFallback={fallbackUrl => {
           updateConfig(prev => ({
             ...prev,
@@ -8789,6 +8813,53 @@ export default function App() {
                     {mode.label}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Sky Mode & 24/7 Solar Wallpaper Controls */}
+            <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="font-semibold text-white text-xs">Sky Mode & Solar Cycle</div>
+                  <div className="text-[10px] text-white/50">Live 24/7 real-time sync or fast cycle ambiance</div>
+                </div>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 font-bold">SKY 24/7</span>
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-[11px] text-white/70 block font-medium">Sky Mode</span>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  {[
+                    { id: 'live', label: 'Live Clock (24/7)' },
+                    { id: 'fast', label: '24/7 Fast Cycle' },
+                  ].map(mode => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => handleToggleSkyMode(mode.id as any)}
+                      className={`p-2.5 rounded-xl border text-center transition cursor-pointer ${
+                        skyMode === mode.id
+                          ? 'bg-cyan-500/25 border-cyan-400 text-cyan-300 font-bold'
+                          : 'bg-white/5 border-white/10 text-white/60 hover:text-white'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-white/5 flex items-center justify-between text-xs text-white/80">
+                <div>
+                  <div className="font-medium text-white">Pure Black Toggle</div>
+                  <div className="text-[10px] text-white/50">OLED pure black background void</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={pureBlack}
+                  onChange={e => handleTogglePureBlack(e.target.checked)}
+                  className="w-4 h-4 rounded text-cyan-500 cursor-pointer"
+                />
               </div>
             </div>
 

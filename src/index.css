@@ -6,13 +6,16 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+html {
+  background-color: #000000;
+}
+
 html,
 body,
 #root,
 #app {
   margin: 0;
   padding: 0;
-  background-color: #030407;
   color: #f1f5f9;
   overflow: hidden;
   width: 100vw;
@@ -24,6 +27,12 @@ body,
   -webkit-user-select: none;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   box-sizing: border-box;
+}
+
+body,
+#root,
+#app {
+  background-color: transparent;
 }
 
 .tabular-digits {
