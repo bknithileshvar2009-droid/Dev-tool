@@ -68,7 +68,34 @@ import {
   ExternalLink,
   Laptop,
   Timer,
+  Sun,
 } from 'lucide-react';
+import SolarJourneySettingsPanel from './SolarJourneySettings';
+import { SolarJourneyPreviewCanvas } from './SolarJourneyWallpaper';
+import {
+  SOLAR_JOURNEY_PRESETS,
+  SOLAR_JOURNEY_WALLPAPER_ID,
+  SOLAR_JOURNEY_WALLPAPER_URL,
+  SolarJourneyPresetDefinition,
+  SolarJourneySettings,
+  isSolarJourneyWallpaperActive,
+  loadLocalSolarJourneySettings,
+  sanitizeSolarJourneySettings,
+  saveLocalSolarJourneySettings,
+} from '../utils/solarJourneyTypes';
+import AnimeStudyRoomSettingsPanel from './AnimeStudyRoomSettings';
+import { AnimeStudyRoomPreviewCanvas } from './AnimeStudyRoomWallpaper';
+import {
+  ANIME_ROOM_PRESETS,
+  ANIME_STUDY_ROOM_WALLPAPER_ID,
+  ANIME_STUDY_ROOM_WALLPAPER_URL,
+  AnimeRoomPresetDefinition,
+  AnimeStudyRoomSettings,
+  isAnimeStudyRoomActive,
+  loadLocalAnimeStudyRoomSettings,
+  sanitizeAnimeStudyRoomSettings,
+  saveLocalAnimeStudyRoomSettings,
+} from '../utils/animeStudyRoomTypes';
 import {
   wallpaperProvider,
   WALLPAPER_CATEGORIES,
@@ -168,7 +195,7 @@ export default function VisualCustomizationStudio({
   const [searchQuery, setSearchQuery] = useState('');
 
   // Sub-navigation inside Appearance tab
-  const [appearanceSubTab, setAppearanceSubTab] = useState<'themes' | 'animation' | 'wallpapers' | 'clocks'>('themes');
+  const [appearanceSubTab, setAppearanceSubTab] = useState<'themes' | 'animation' | 'wallpapers' | 'anime-study-room' | 'solar-journey' | 'clocks'>('themes');
   const [themeFilter, setThemeFilter] = useState<'all' | 'dark' | 'light' | 'cinematic' | 'nature' | 'space' | 'minimal'>('all');
   const [clockCategoryFilter, setClockCategoryFilter] = useState<'all' | 'shapes' | 'retro' | 'flip' | 'digital' | 'analog' | 'specialized'>('all');
   const [layoutCategoryFilter, setLayoutCategoryFilter] = useState<string>('all');
@@ -216,6 +243,18 @@ export default function VisualCustomizationStudio({
   const [stagedBgSaturation, setStagedBgSaturation] = useState<number>(currentConfig.bgSaturation ?? 100);
   const [stagedBgBrightness, setStagedBgBrightness] = useState<number>(currentConfig.bgBrightness ?? 100);
   const [stagedScaling, setStagedScaling] = useState<'cover' | 'contain' | 'fill'>(currentConfig.wallpaperScaling || 'cover');
+
+  // Independent Solar Journey 24H Live Animation Staging State
+  const [stagedSolarJourney, setStagedSolarJourney] = useState<SolarJourneySettings>(() =>
+    sanitizeSolarJourneySettings(currentConfig.solarJourney || loadLocalSolarJourneySettings())
+  );
+  // Independent Personalized 24-Hour Anime Study Room Staging State
+  const [stagedAnimeStudyRoom, setStagedAnimeStudyRoom] = useState<AnimeStudyRoomSettings>(() =>
+    sanitizeAnimeStudyRoomSettings(currentConfig.animeStudyRoom || loadLocalAnimeStudyRoomSettings())
+  );
+  const [stagedActiveWallpaperId, setStagedActiveWallpaperId] = useState<string>(
+    currentConfig.activeWallpaper || ''
+  );
 
   // Animation Controls Staging
   const [stagedAnimEnabled, setStagedAnimEnabled] = useState<boolean>(
@@ -354,6 +393,7 @@ export default function VisualCustomizationStudio({
   // Handle Theme Selection with Instant Dynamic Overhaul
   const handleSelectTheme = (theme: ThemeOption) => {
     setStagedThemeId(theme.id);
+    setStagedActiveWallpaperId(theme.id);
     setStagedWallpaperUrl(theme.wallpaperUrl);
     setStagedCanvasTheme(theme.canvasTheme);
     setStagedBgDimmer(theme.bgDimmer);
@@ -445,6 +485,7 @@ export default function VisualCustomizationStudio({
   // Immediate Wallpaper Application handler
   const handleApplyWallpaperImmediate = (item: { fullUrl: string; id: string; title: string }) => {
     setStagedWallpaperUrl(item.fullUrl);
+    setStagedActiveWallpaperId(item.id);
     setStagedVideoUrl('');
     onRecordRecentWallpaper(item.id);
     // Immediately apply to parent dashboard and persist!
@@ -452,8 +493,91 @@ export default function VisualCustomizationStudio({
       wallpaperUrl: item.fullUrl,
       activeWallpaper: item.id,
       videoUrl: '',
+      ...(item.id === SOLAR_JOURNEY_WALLPAPER_ID ? { solarJourney: stagedSolarJourney } : {}),
+      ...(item.id === ANIME_STUDY_ROOM_WALLPAPER_ID ? { animeStudyRoom: stagedAnimeStudyRoom } : {}),
     });
     showToast(`Applied: "${item.title}"`);
+  };
+
+  // Independent Solar Journey Settings change & immediate apply helpers
+  const handleSolarJourneySettingsChange = (next: SolarJourneySettings) => {
+    const clean = sanitizeSolarJourneySettings(next);
+    setStagedSolarJourney(clean);
+    saveLocalSolarJourneySettings(clean);
+    // If Solar Journey is currently active, sync live changes immediately
+    if (
+      isSolarJourneyWallpaperActive(stagedActiveWallpaperId, stagedWallpaperUrl) ||
+      isSolarJourneyWallpaperActive(currentConfig.activeWallpaper, currentConfig.wallpaperUrl)
+    ) {
+      onApply({ solarJourney: clean });
+    }
+  };
+
+  const handleApplySolarJourney = (settingsOverride?: SolarJourneySettings) => {
+    const finalSettings = sanitizeSolarJourneySettings(settingsOverride || stagedSolarJourney);
+    setStagedSolarJourney(finalSettings);
+    saveLocalSolarJourneySettings(finalSettings);
+    setStagedWallpaperUrl(SOLAR_JOURNEY_WALLPAPER_URL);
+    setStagedActiveWallpaperId(SOLAR_JOURNEY_WALLPAPER_ID);
+    setStagedVideoUrl('');
+    onRecordRecentWallpaper(SOLAR_JOURNEY_WALLPAPER_ID);
+    onApply({
+      activeWallpaper: SOLAR_JOURNEY_WALLPAPER_ID,
+      wallpaperUrl: SOLAR_JOURNEY_WALLPAPER_URL,
+      videoUrl: '',
+      solarJourney: finalSettings,
+    });
+    showToast('Applied: "Solar Journey — 24H Live Animation"');
+  };
+
+  const handleApplySolarJourneyPreset = (preset: SolarJourneyPresetDefinition) => {
+    const next: SolarJourneySettings = sanitizeSolarJourneySettings({
+      ...stagedSolarJourney,
+      ...preset.settings,
+      activePreset: preset.id,
+    });
+    handleApplySolarJourney(next);
+    showToast(`Solar Journey · ${preset.name} preset applied`);
+  };
+
+  // Independent 24-Hour Anime Study Room Settings change & immediate apply helpers
+  const handleAnimeStudyRoomSettingsChange = (next: AnimeStudyRoomSettings) => {
+    const clean = sanitizeAnimeStudyRoomSettings(next);
+    setStagedAnimeStudyRoom(clean);
+    saveLocalAnimeStudyRoomSettings(clean);
+    if (
+      isAnimeStudyRoomActive(stagedActiveWallpaperId, stagedWallpaperUrl) ||
+      isAnimeStudyRoomActive(currentConfig.activeWallpaper, currentConfig.wallpaperUrl)
+    ) {
+      onApply({ animeStudyRoom: clean });
+    }
+  };
+
+  const handleApplyAnimeStudyRoom = (settingsOverride?: AnimeStudyRoomSettings) => {
+    const finalSettings = sanitizeAnimeStudyRoomSettings(settingsOverride || stagedAnimeStudyRoom);
+    setStagedAnimeStudyRoom(finalSettings);
+    saveLocalAnimeStudyRoomSettings(finalSettings);
+    setStagedWallpaperUrl(ANIME_STUDY_ROOM_WALLPAPER_URL);
+    setStagedActiveWallpaperId(ANIME_STUDY_ROOM_WALLPAPER_ID);
+    setStagedVideoUrl('');
+    onRecordRecentWallpaper(ANIME_STUDY_ROOM_WALLPAPER_ID);
+    onApply({
+      activeWallpaper: ANIME_STUDY_ROOM_WALLPAPER_ID,
+      wallpaperUrl: ANIME_STUDY_ROOM_WALLPAPER_URL,
+      videoUrl: '',
+      animeStudyRoom: finalSettings,
+    });
+    showToast('Applied: "My 24-Hour Anime Study Room"');
+  };
+
+  const handleApplyAnimeStudyRoomPreset = (preset: AnimeRoomPresetDefinition) => {
+    const next: AnimeStudyRoomSettings = sanitizeAnimeStudyRoomSettings({
+      ...stagedAnimeStudyRoom,
+      ...preset.settings,
+      activePreset: preset.id,
+    });
+    handleApplyAnimeStudyRoom(next);
+    showToast(`Anime Study Room · ${preset.name} preset applied`);
   };
 
   const handleToggleFavoriteWallpaper = (id: string, e: React.MouseEvent) => {
@@ -548,11 +672,26 @@ export default function VisualCustomizationStudio({
       stagedGridMargin
     );
 
+    const isSolarJourneySelected = isSolarJourneyWallpaperActive(
+      stagedActiveWallpaperId,
+      stagedWallpaperUrl
+    );
+    const isAnimeStudyRoomSelected = isAnimeStudyRoomActive(
+      stagedActiveWallpaperId,
+      stagedWallpaperUrl
+    );
+
     const updates: any = {
       activeThemeId: stagedThemeId,
-      activeWallpaper: stagedThemeId || currentConfig.activeWallpaper || 'custom',
+      activeWallpaper: isAnimeStudyRoomSelected
+        ? ANIME_STUDY_ROOM_WALLPAPER_ID
+        : isSolarJourneySelected
+        ? SOLAR_JOURNEY_WALLPAPER_ID
+        : stagedThemeId || currentConfig.activeWallpaper || 'custom',
       wallpaperUrl: stagedWallpaperUrl,
       videoUrl: stagedVideoUrl,
+      solarJourney: stagedSolarJourney,
+      animeStudyRoom: stagedAnimeStudyRoom,
       canvasTheme: stagedCanvasTheme,
       bgDimmer: stagedBgDimmer,
       bgBlur: stagedBgBlur,
@@ -771,17 +910,19 @@ export default function VisualCustomizationStudio({
               <div className="space-y-6">
                 {/* Sub-Tabs for Appearance */}
                 <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/10">
-                  <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/5 border border-white/10 text-xs">
+                  <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/5 border border-white/10 text-xs overflow-x-auto no-scrollbar">
                     {[
                       { id: 'themes', label: 'Themes' },
                       { id: 'animation', label: 'Atmosphere & Glow' },
                       { id: 'wallpapers', label: 'Wallpapers & Video' },
+                      { id: 'anime-study-room', label: 'Anime Study Room 24H' },
+                      { id: 'solar-journey', label: 'Solar Journey 24H' },
                       { id: 'clocks', label: 'Clock Designs (58+ Styles)' },
                     ].map(st => (
                       <button
                         key={st.id}
                         onClick={() => setAppearanceSubTab(st.id as any)}
-                        className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer ${
+                        className={`px-3 py-1.5 rounded-lg font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
                           appearanceSubTab === st.id
                             ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
                             : 'text-white/60 hover:text-white'
@@ -1038,6 +1179,32 @@ export default function VisualCustomizationStudio({
                   </div>
                 )}
 
+                {/* Sub-Tab Content: Independent Personalized 24-Hour Anime Study Room */}
+                {appearanceSubTab === 'anime-study-room' && (
+                  <AnimeStudyRoomSettingsPanel
+                    settings={stagedAnimeStudyRoom}
+                    isApplied={isAnimeStudyRoomActive(
+                      stagedActiveWallpaperId || currentConfig.activeWallpaper,
+                      stagedWallpaperUrl || currentConfig.wallpaperUrl
+                    )}
+                    onChange={handleAnimeStudyRoomSettingsChange}
+                    onApplyWallpaper={handleApplyAnimeStudyRoom}
+                  />
+                )}
+
+                {/* Sub-Tab Content: Independent Solar Journey 24H Customization Card */}
+                {appearanceSubTab === 'solar-journey' && (
+                  <SolarJourneySettingsPanel
+                    settings={stagedSolarJourney}
+                    isApplied={isSolarJourneyWallpaperActive(
+                      stagedActiveWallpaperId || currentConfig.activeWallpaper,
+                      stagedWallpaperUrl || currentConfig.wallpaperUrl
+                    )}
+                    onChange={handleSolarJourneySettingsChange}
+                    onApplyWallpaper={handleApplySolarJourney}
+                  />
+                )}
+
                 {/* Sub-Tab Content: Wallpapers & Video — Comprehensive 5,000+ Ready Gallery */}
                 {appearanceSubTab === 'wallpapers' && (
                   <div className="space-y-4">
@@ -1239,17 +1406,226 @@ export default function VisualCustomizationStudio({
                       </div>
                     ) : (
                       <>
+                        {/* Featured Independent Live Wallpaper Card: My 24-Hour Anime Study Room */}
+                        {filteredWallpapers.some(w => w.id === ANIME_STUDY_ROOM_WALLPAPER_ID) && (
+                          <div
+                            className={`rounded-2xl overflow-hidden border transition-all mb-4 ${
+                              isAnimeStudyRoomActive(
+                                stagedActiveWallpaperId || currentConfig.activeWallpaper,
+                                stagedWallpaperUrl || currentConfig.wallpaperUrl
+                              )
+                                ? 'border-amber-400/70 bg-white/[0.04]'
+                                : 'border-white/12 bg-white/[0.02]'
+                            }`}
+                          >
+                            <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
+                              <div className="md:col-span-5 relative aspect-video md:aspect-auto md:min-h-[195px] bg-slate-950 overflow-hidden">
+                                <AnimeStudyRoomPreviewCanvas
+                                  settings={stagedAnimeStudyRoom}
+                                  forceAccelerated
+                                  showTelemetry
+                                />
+                              </div>
+
+                              <div className="md:col-span-7 p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+                                <div className="space-y-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                      <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+                                      <h4 className="text-sm font-bold text-white tracking-tight">
+                                        My 24-Hour Anime Study Room — Living Wallpaper
+                                      </h4>
+                                    </div>
+                                    <span className="text-[11px] font-mono text-amber-300/90">
+                                      {isAnimeStudyRoomActive(
+                                        stagedActiveWallpaperId || currentConfig.activeWallpaper,
+                                        stagedWallpaperUrl || currentConfig.wallpaperUrl
+                                      )
+                                        ? 'Active'
+                                        : 'Live 4K Anime Window'}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-white/65 leading-relaxed">
+                                    Personalized Japanese anime study room with a live panoramic window synced to your real date, local clock, and solar arc — complete with mountain silhouettes, drifting clouds, warm shelf LEDs, city lights, and coffee steam.
+                                  </p>
+                                </div>
+
+                                {/* Atmosphere Quick Presets */}
+                                <div className="space-y-1.5">
+                                  <span className="text-[11px] text-white/45 block">Atmosphere Presets</span>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {ANIME_ROOM_PRESETS.map(preset => {
+                                      const isPresetActive =
+                                        isAnimeStudyRoomActive(
+                                          stagedActiveWallpaperId || currentConfig.activeWallpaper,
+                                          stagedWallpaperUrl || currentConfig.wallpaperUrl
+                                        ) && stagedAnimeStudyRoom.activePreset === preset.id;
+                                      return (
+                                        <button
+                                          key={preset.id}
+                                          type="button"
+                                          onClick={() => handleApplyAnimeStudyRoomPreset(preset)}
+                                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer whitespace-nowrap shrink-0 ${
+                                            isPresetActive
+                                              ? 'bg-amber-400/20 border-amber-400/60 text-amber-200'
+                                              : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-white/75 hover:text-white'
+                                          }`}
+                                        >
+                                          {preset.name}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                {/* Customize & Apply Action Row */}
+                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApplyAnimeStudyRoom()}
+                                    className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                                  >
+                                    <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                                    <span>Apply</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAppearanceSubTab('anime-study-room')}
+                                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs border border-white/12 transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                                  >
+                                    <Sliders className="w-3.5 h-3.5" />
+                                    <span>Customize & Upload Photo</span>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Featured Independent Live Wallpaper Card: Solar Journey — 24H Live Animation */}
+                        {filteredWallpapers.some(w => w.id === SOLAR_JOURNEY_WALLPAPER_ID) && (
+                          <div
+                            className={`rounded-2xl overflow-hidden border transition-all mb-4 ${
+                              isSolarJourneyWallpaperActive(
+                                stagedActiveWallpaperId || currentConfig.activeWallpaper,
+                                stagedWallpaperUrl || currentConfig.wallpaperUrl
+                              )
+                                ? 'border-amber-400/70 bg-white/[0.04]'
+                                : 'border-white/12 bg-white/[0.02]'
+                            }`}
+                          >
+                            <div className="grid grid-cols-1 md:grid-cols-12 items-stretch">
+                              <div className="md:col-span-5 relative aspect-video md:aspect-auto md:min-h-[195px] bg-black overflow-hidden">
+                                <SolarJourneyPreviewCanvas
+                                  settings={stagedSolarJourney}
+                                  forceAccelerated
+                                  showTelemetry
+                                />
+                              </div>
+
+                              <div className="md:col-span-7 p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+                                <div className="space-y-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                      <Sun className="w-4 h-4 text-amber-300 shrink-0" />
+                                      <h4 className="text-sm font-bold text-white tracking-tight">
+                                        Solar Journey — 24H Live Animation
+                                      </h4>
+                                    </div>
+                                    <span className="text-[11px] font-mono text-amber-300/90">
+                                      {isSolarJourneyWallpaperActive(
+                                        stagedActiveWallpaperId || currentConfig.activeWallpaper,
+                                        stagedWallpaperUrl || currentConfig.wallpaperUrl
+                                      )
+                                        ? 'Active'
+                                        : 'Live 3D Canvas'}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-white/65 leading-relaxed">
+                                    Samsung Galaxy-inspired 3D astronomical sun, moon, clouds, and OLED midnight sky synchronized in real time to your local clock, date, and coordinates.
+                                  </p>
+                                </div>
+
+                                {/* Study Mode Quick Presets */}
+                                <div className="space-y-1.5">
+                                  <span className="text-[11px] text-white/45 block">Study Mode Presets</span>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {SOLAR_JOURNEY_PRESETS.map(preset => {
+                                      const isPresetActive =
+                                        isSolarJourneyWallpaperActive(
+                                          stagedActiveWallpaperId || currentConfig.activeWallpaper,
+                                          stagedWallpaperUrl || currentConfig.wallpaperUrl
+                                        ) && stagedSolarJourney.activePreset === preset.id;
+                                      return (
+                                        <button
+                                          key={preset.id}
+                                          type="button"
+                                          onClick={() => handleApplySolarJourneyPreset(preset)}
+                                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition cursor-pointer whitespace-nowrap shrink-0 ${
+                                            isPresetActive
+                                              ? 'bg-amber-400/20 border-amber-400/60 text-amber-200'
+                                              : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/10 text-white/75 hover:text-white'
+                                          }`}
+                                        >
+                                          {preset.name}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                {/* Customize & Apply Action Row */}
+                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApplySolarJourney()}
+                                    className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                                  >
+                                    <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                                    <span>Apply</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAppearanceSubTab('solar-journey')}
+                                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-xs border border-white/12 transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                                  >
+                                    <Sliders className="w-3.5 h-3.5" />
+                                    <span>Customize</span>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
                           {filteredWallpapers.map(item => {
-                            const isCurrentActive =
-                              stagedWallpaperUrl === item.fullUrl || currentConfig.wallpaperUrl === item.fullUrl;
+                            const isLiveAnimeStudyRoom = item.id === ANIME_STUDY_ROOM_WALLPAPER_ID;
+                            const isLiveSolarJourney = item.id === SOLAR_JOURNEY_WALLPAPER_ID;
+                            const isCurrentActive = isLiveAnimeStudyRoom
+                              ? isAnimeStudyRoomActive(
+                                  stagedActiveWallpaperId || currentConfig.activeWallpaper,
+                                  stagedWallpaperUrl || currentConfig.wallpaperUrl
+                                )
+                              : isLiveSolarJourney
+                              ? isSolarJourneyWallpaperActive(
+                                  stagedActiveWallpaperId || currentConfig.activeWallpaper,
+                                  stagedWallpaperUrl || currentConfig.wallpaperUrl
+                                )
+                              : stagedWallpaperUrl === item.fullUrl || currentConfig.wallpaperUrl === item.fullUrl;
                             const isFav = favoriteWallpaperIds.includes(item.id);
                             const isUserUpload = item.id.startsWith('upload-');
 
                             return (
                               <div
                                 key={item.id}
-                                onClick={() => handleApplyWallpaperImmediate(item)}
+                                onClick={() =>
+                                  isLiveAnimeStudyRoom
+                                    ? handleApplyAnimeStudyRoom()
+                                    : isLiveSolarJourney
+                                    ? handleApplySolarJourney()
+                                    : handleApplyWallpaperImmediate(item)
+                                }
                                 title={`Click to Apply: ${item.title}`}
                                 className={`group relative rounded-2xl overflow-hidden border aspect-video cursor-pointer transition-all duration-300 select-none ${
                                   isCurrentActive
@@ -1257,15 +1633,29 @@ export default function VisualCustomizationStudio({
                                     : 'border-white/10 hover:border-white/30 hover:scale-[1.01]'
                                 }`}
                               >
-                                <img
-                                  src={item.thumbUrl || item.fullUrl}
-                                  alt={item.title}
-                                  loading="lazy"
-                                  onError={e => {
-                                    (e.target as HTMLImageElement).src = '/wallpapers/art_anime_cherry_blossom.svg';
-                                  }}
-                                  className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
-                                />
+                                {isLiveAnimeStudyRoom ? (
+                                  <AnimeStudyRoomPreviewCanvas
+                                    settings={stagedAnimeStudyRoom}
+                                    forceAccelerated
+                                    className="w-full h-full"
+                                  />
+                                ) : isLiveSolarJourney ? (
+                                  <SolarJourneyPreviewCanvas
+                                    settings={stagedSolarJourney}
+                                    forceAccelerated
+                                    className="w-full h-full"
+                                  />
+                                ) : (
+                                  <img
+                                    src={item.thumbUrl || item.fullUrl}
+                                    alt={item.title}
+                                    loading="lazy"
+                                    onError={e => {
+                                      (e.target as HTMLImageElement).src = '/wallpapers/art_anime_cherry_blossom.svg';
+                                    }}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                                  />
+                                )}
 
                                 {/* Gradient Overlay */}
                                 <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/25 to-transparent flex flex-col justify-between p-2.5 pointer-events-none">
@@ -1278,7 +1668,7 @@ export default function VisualCustomizationStudio({
                                       </span>
                                     ) : (
                                       <span className="px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-[9px] font-mono text-white/80 uppercase border border-white/10">
-                                        {item.resolution ? (item.resolution.includes('3840') ? '4K' : 'HD') : item.format || 'HD'}
+                                        {item.resolution ? (item.resolution.includes('3840') || item.resolution.includes('4K') ? '4K' : 'HD') : item.format || 'HD'}
                                       </span>
                                     )}
 
@@ -1296,14 +1686,34 @@ export default function VisualCustomizationStudio({
                                         <Eye className="w-3 h-3" />
                                       </button>
 
-                                      <button
-                                        type="button"
-                                        onClick={e => handleDownloadWallpaper(item, e)}
-                                        title="Download Wallpaper Image"
-                                        className="p-1 rounded-lg bg-black/60 backdrop-blur-sm text-white/60 hover:text-white border border-white/10 transition cursor-pointer"
-                                      >
-                                        <Download className="w-3 h-3" />
-                                      </button>
+                                      {isLiveAnimeStudyRoom || isLiveSolarJourney ? (
+                                        <button
+                                          type="button"
+                                          onClick={e => {
+                                            e.stopPropagation();
+                                            setAppearanceSubTab(
+                                              isLiveAnimeStudyRoom ? 'anime-study-room' : 'solar-journey'
+                                            );
+                                          }}
+                                          title={
+                                            isLiveAnimeStudyRoom
+                                              ? 'Customize Anime Study Room 24H'
+                                              : 'Customize Solar Journey 24H'
+                                          }
+                                          className="p-1 rounded-lg bg-amber-400/25 backdrop-blur-sm text-amber-200 hover:bg-amber-400/40 border border-amber-400/40 transition cursor-pointer"
+                                        >
+                                          <Sliders className="w-3 h-3" />
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          onClick={e => handleDownloadWallpaper(item, e)}
+                                          title="Download Wallpaper Image"
+                                          className="p-1 rounded-lg bg-black/60 backdrop-blur-sm text-white/60 hover:text-white border border-white/10 transition cursor-pointer"
+                                        >
+                                          <Download className="w-3 h-3" />
+                                        </button>
+                                      )}
 
                                       <button
                                         type="button"
@@ -1397,13 +1807,27 @@ export default function VisualCustomizationStudio({
                           className="relative max-w-3xl w-full bg-[#0a0f16] border border-white/15 rounded-3xl overflow-hidden shadow-2xl flex flex-col"
                           onClick={e => e.stopPropagation()}
                         >
-                          {/* Modal Image Header */}
+                          {/* Modal Image / Live Canvas Header */}
                           <div className="relative aspect-video w-full bg-black/60 overflow-hidden">
-                            <img
-                              src={previewModalWallpaper.fullUrl || previewModalWallpaper.thumbUrl}
-                              alt={previewModalWallpaper.title}
-                              className="w-full h-full object-cover"
-                            />
+                            {previewModalWallpaper.id === ANIME_STUDY_ROOM_WALLPAPER_ID ? (
+                              <AnimeStudyRoomPreviewCanvas
+                                settings={stagedAnimeStudyRoom}
+                                showTelemetry
+                                className="w-full h-full"
+                              />
+                            ) : previewModalWallpaper.id === SOLAR_JOURNEY_WALLPAPER_ID ? (
+                              <SolarJourneyPreviewCanvas
+                                settings={stagedSolarJourney}
+                                showTelemetry
+                                className="w-full h-full"
+                              />
+                            ) : (
+                              <img
+                                src={previewModalWallpaper.fullUrl || previewModalWallpaper.thumbUrl}
+                                alt={previewModalWallpaper.title}
+                                className="w-full h-full object-cover"
+                              />
+                            )}
                             <button
                               onClick={() => setPreviewModalWallpaper(null)}
                               className="absolute top-4 right-4 p-2 rounded-full bg-black/70 hover:bg-black text-white/80 hover:text-white border border-white/20 transition cursor-pointer"
@@ -1456,7 +1880,13 @@ export default function VisualCustomizationStudio({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    handleApplyWallpaperImmediate(previewModalWallpaper);
+                                    if (previewModalWallpaper.id === ANIME_STUDY_ROOM_WALLPAPER_ID) {
+                                      handleApplyAnimeStudyRoom();
+                                    } else if (previewModalWallpaper.id === SOLAR_JOURNEY_WALLPAPER_ID) {
+                                      handleApplySolarJourney();
+                                    } else {
+                                      handleApplyWallpaperImmediate(previewModalWallpaper);
+                                    }
                                     setPreviewModalWallpaper(null);
                                   }}
                                   className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-lg shadow-emerald-500/20"
@@ -1465,14 +1895,36 @@ export default function VisualCustomizationStudio({
                                   <span>Apply as Wallpaper</span>
                                 </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() => handleDownloadWallpaper(previewModalWallpaper)}
-                                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                  <span>Download Image</span>
-                                </button>
+                                {previewModalWallpaper.id === ANIME_STUDY_ROOM_WALLPAPER_ID || previewModalWallpaper.id === SOLAR_JOURNEY_WALLPAPER_ID ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const targetTab =
+                                        previewModalWallpaper.id === ANIME_STUDY_ROOM_WALLPAPER_ID
+                                          ? 'anime-study-room'
+                                          : 'solar-journey';
+                                      setPreviewModalWallpaper(null);
+                                      setAppearanceSubTab(targetTab);
+                                    }}
+                                    className="px-3.5 py-2 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 text-amber-200 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-amber-400/40"
+                                  >
+                                    <Sliders className="w-3.5 h-3.5" />
+                                    <span>
+                                      {previewModalWallpaper.id === ANIME_STUDY_ROOM_WALLPAPER_ID
+                                        ? 'Customize Anime Study Room'
+                                        : 'Customize Solar Journey'}
+                                    </span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDownloadWallpaper(previewModalWallpaper)}
+                                    className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer border border-white/10"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>Download Image</span>
+                                  </button>
+                                )}
                               </div>
 
                               <button

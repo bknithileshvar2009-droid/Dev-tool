@@ -135,6 +135,26 @@ import {
 } from './utils/firebase';
 import VisualCustomizationStudio from './components/VisualCustomizationStudio';
 import AnimatedCharacterBackdrop from './components/AnimatedCharacterBackdrop';
+import SolarJourneyWallpaper from './components/SolarJourneyWallpaper';
+import {
+  DEFAULT_SOLAR_JOURNEY_SETTINGS,
+  SolarJourneySettings,
+  isSolarJourneyWallpaperActive,
+  loadLocalSolarJourneySettings,
+  sanitizeSolarJourneySettings,
+  saveLocalSolarJourneySettings,
+} from './utils/solarJourneyTypes';
+import AnimeStudyRoomWallpaper from './components/AnimeStudyRoomWallpaper';
+import {
+  ANIME_STUDY_ROOM_WALLPAPER_ID,
+  ANIME_STUDY_ROOM_WALLPAPER_URL,
+  AnimeStudyRoomSettings,
+  DEFAULT_ANIME_STUDY_ROOM_SETTINGS,
+  isAnimeStudyRoomActive,
+  loadLocalAnimeStudyRoomSettings,
+  sanitizeAnimeStudyRoomSettings,
+  saveLocalAnimeStudyRoomSettings,
+} from './utils/animeStudyRoomTypes';
 import DailyRegistryHistoryModal from './components/DailyRegistryHistoryModal';
 import DayInReviewHubModal from './components/dayInReview/DayInReviewHubModal';
 import { formatDurationMinutes, formatFullDateAndWeekday } from './utils/dayInReviewTypes';
@@ -426,6 +446,8 @@ interface DashboardConfig {
   activeWallpaper: string;
   wallpaperUrl: string;
   videoUrl?: string;
+  solarJourney?: SolarJourneySettings;
+  animeStudyRoom?: AnimeStudyRoomSettings;
   canvasTheme: CanvasThemeType;
   bgDimmer: number;
   bgBlur: number;
@@ -563,8 +585,10 @@ interface DashboardConfig {
 }
 
 const DEFAULT_CONFIG: DashboardConfig = {
-  activeWallpaper: 'jp-tokyo-cyberpunk',
-  wallpaperUrl: '/wallpapers/jp_tokyo_cyberpunk.jpg',
+  activeWallpaper: ANIME_STUDY_ROOM_WALLPAPER_ID,
+  wallpaperUrl: ANIME_STUDY_ROOM_WALLPAPER_URL,
+  solarJourney: { ...DEFAULT_SOLAR_JOURNEY_SETTINGS },
+  animeStudyRoom: { ...DEFAULT_ANIME_STUDY_ROOM_SETTINGS },
   canvasTheme: 'minimal',
   bgDimmer: 35,
   bgBlur: 0,
@@ -870,6 +894,12 @@ export default function App() {
           calendar: { ...DEFAULT_CONFIG.calendar, ...(parsed.calendar || {}) },
           pomodoro: { ...DEFAULT_CONFIG.pomodoro, ...(parsed.pomodoro || {}) },
           breakStats: { ...DEFAULT_CONFIG.breakStats, ...(parsed.breakStats || {}) },
+          solarJourney: sanitizeSolarJourneySettings(
+            parsed.solarJourney || loadLocalSolarJourneySettings()
+          ),
+          animeStudyRoom: sanitizeAnimeStudyRoomSettings(
+            parsed.animeStudyRoom || loadLocalAnimeStudyRoomSettings()
+          ),
         };
       }
     } catch {
@@ -2386,7 +2416,19 @@ export default function App() {
             ...(cloudData.config.widgetStyles?.overrides || {}),
           },
         },
+        solarJourney: sanitizeSolarJourneySettings(
+          cloudData.config.solarJourney || loadLocalSolarJourneySettings()
+        ),
+        animeStudyRoom: sanitizeAnimeStudyRoomSettings(
+          cloudData.config.animeStudyRoom || loadLocalAnimeStudyRoomSettings()
+        ),
       };
+      if (mergedConfig.solarJourney) {
+        saveLocalSolarJourneySettings(mergedConfig.solarJourney);
+      }
+      if (mergedConfig.animeStudyRoom) {
+        saveLocalAnimeStudyRoomSettings(mergedConfig.animeStudyRoom);
+      }
       setConfig(mergedConfig);
       try {
         localStorage.setItem('flocus_dashboard_config', JSON.stringify(mergedConfig));
@@ -2969,7 +3011,7 @@ export default function App() {
       window.clearTimeout(syncTimeoutRef.current);
     }
 
-    setSyncStatus('saving');
+    setSyncStatus(prev => (prev === 'saving' ? prev : 'saving'));
     syncTimeoutRef.current = window.setTimeout(async () => {
       const payload = buildCurrentDashboardPayload(currentUser.uid);
       lastSyncedPayloadRef.current = payload.updatedAt;
@@ -2978,7 +3020,7 @@ export default function App() {
         isSavingRef.current = true;
         
         // Optimistic UI update
-        setSyncStatus('saving');
+        setSyncStatus(prev => (prev === 'saving' ? prev : 'saving'));
         
         const success = await saveUserDashboard(currentUser.uid, payload);
         console.log(`[Firebase Auto-Sync] Save result:`, success);
@@ -4277,11 +4319,18 @@ export default function App() {
     });
   };
 
-  // Time loop
+  // Time loop (throttled cleanly to prevent 60fps full-dashboard re-render cascades)
+  const showMsRef = useRef(config.clock.showMs);
+  showMsRef.current = config.clock.showMs;
   useEffect(() => {
     let animId: number;
-    const updateTime = () => {
-      setCurrentTime(new Date());
+    let lastTick = 0;
+    const updateTime = (ts: number) => {
+      const interval = showMsRef.current ? 80 : 500;
+      if (ts - lastTick >= interval) {
+        lastTick = ts;
+        setCurrentTime(new Date());
+      }
       animId = requestAnimationFrame(updateTime);
     };
     animId = requestAnimationFrame(updateTime);
@@ -4383,8 +4432,9 @@ export default function App() {
     updateConfig,
   ]);
 
+  const hasAutoRecenteredRef = useRef(false);
   useEffect(() => {
-    if (
+    const needsCenter =
       config.clock.x === null ||
       config.clock.y === null ||
       config.nameWidget.x === null ||
@@ -4396,9 +4446,13 @@ export default function App() {
       config.pomodoro?.x === null ||
       config.pomodoro?.y === null ||
       config.scratchpad?.x === null ||
-      config.scratchpad?.y === null
-    ) {
+      config.scratchpad?.y === null;
+
+    if (needsCenter && !hasAutoRecenteredRef.current) {
+      hasAutoRecenteredRef.current = true;
       recenterWidgets();
+    } else if (!needsCenter) {
+      hasAutoRecenteredRef.current = false;
     }
   }, [
     config.clock.x,
@@ -5235,30 +5289,44 @@ export default function App() {
       }`}
     >
       {/* ================= CINEMATIC ANIMATED BACKDROP & WALLPAPER LAYER ================= */}
-      <AnimatedCharacterBackdrop
-        canvasTheme={config.canvasTheme}
-        wallpaperUrl={config.wallpaperUrl}
-        videoUrl={config.videoUrl}
-        isStatic={config.isWallpaperStatic}
-        reducedMotion={config.personalization.reducedMotion}
-        dimmer={isFocusModeActive ? Math.max(75, config.bgDimmer) : config.bgDimmer}
-        blur={config.bgBlur}
-        brightness={config.bgBrightness}
-        saturation={config.bgSaturation}
-        scaling={config.wallpaperScaling || 'cover'}
-        controls={config.animationControls}
-        activeThemeId={config.activeThemeId}
-        solarThemeOverride={config.personalization.solarThemeOverride || 'auto'}
-        skyMode={skyMode}
-        pureBlack={pureBlack}
-        onWallpaperFallback={fallbackUrl => {
-          updateConfig(prev => ({
-            ...prev,
-            wallpaperUrl: fallbackUrl,
-            activeWallpaper: 'jp-tokyo-cyberpunk',
-          }));
-        }}
-      />
+      {isAnimeStudyRoomActive(config.activeWallpaper, config.wallpaperUrl) ? (
+        <AnimeStudyRoomWallpaper
+          settings={config.animeStudyRoom}
+          reducedMotion={config.personalization.reducedMotion}
+          dimmer={isFocusModeActive ? Math.max(70, config.bgDimmer) : undefined}
+        />
+      ) : isSolarJourneyWallpaperActive(config.activeWallpaper, config.wallpaperUrl) ? (
+        <SolarJourneyWallpaper
+          settings={config.solarJourney}
+          reducedMotion={config.personalization.reducedMotion}
+          dimmer={isFocusModeActive ? Math.max(70, config.bgDimmer) : undefined}
+        />
+      ) : (
+        <AnimatedCharacterBackdrop
+          canvasTheme={config.canvasTheme}
+          wallpaperUrl={config.wallpaperUrl}
+          videoUrl={config.videoUrl}
+          isStatic={config.isWallpaperStatic}
+          reducedMotion={config.personalization.reducedMotion}
+          dimmer={isFocusModeActive ? Math.max(75, config.bgDimmer) : config.bgDimmer}
+          blur={config.bgBlur}
+          brightness={config.bgBrightness}
+          saturation={config.bgSaturation}
+          scaling={config.wallpaperScaling || 'cover'}
+          controls={config.animationControls}
+          activeThemeId={config.activeThemeId}
+          solarThemeOverride={config.personalization.solarThemeOverride || 'auto'}
+          skyMode={skyMode}
+          pureBlack={pureBlack}
+          onWallpaperFallback={fallbackUrl => {
+            updateConfig(prev => ({
+              ...prev,
+              wallpaperUrl: fallbackUrl,
+              activeWallpaper: 'jp-tokyo-cyberpunk',
+            }));
+          }}
+        />
+      )}
 
       {/* ================= FLOATING ACTION CONTROLS (TOP RIGHT CORNER) ================= */}
       <div

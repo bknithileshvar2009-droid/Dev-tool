@@ -28,18 +28,21 @@ export type WallpaperCategoryKey =
 export interface WallpaperItem {
   id: string;
   title: string;
+  description?: string;
   category: string;
   subCategory?: string;
   tags: string[];
   thumbUrl: string;
   fullUrl: string;
   isLocal: boolean;
+  isLive?: boolean;
+  liveEngineId?: string;
   source: string;
   attribution?: string;
   license?: string;
   resolution?: string;
   aspectRatio?: string;
-  format?: 'jpg' | 'svg' | 'webp' | 'png';
+  format?: 'jpg' | 'svg' | 'webp' | 'png' | 'live';
   dateAdded?: number;
 }
 
@@ -208,11 +211,12 @@ class WallpaperProvider {
       const q = searchQuery.toLowerCase().trim();
       pool = pool.filter(w => {
         const titleMatch = w.title.toLowerCase().includes(q);
+        const descMatch = w.description ? w.description.toLowerCase().includes(q) : false;
         const catMatch = w.category.toLowerCase().includes(q);
         const subMatch = w.subCategory ? w.subCategory.toLowerCase().includes(q) : false;
         const tagMatch = w.tags && w.tags.some(t => t.toLowerCase().includes(q));
         const authorMatch = w.attribution ? w.attribution.toLowerCase().includes(q) : false;
-        return titleMatch || catMatch || subMatch || tagMatch || authorMatch;
+        return titleMatch || descMatch || catMatch || subMatch || tagMatch || authorMatch;
       });
     }
 
@@ -385,6 +389,9 @@ class WallpaperProvider {
 
   // Download wallpaper
   public async downloadWallpaper(item: WallpaperItem): Promise<boolean> {
+    if (item.isLive || item.fullUrl.startsWith('live://')) {
+      return false;
+    }
     try {
       const response = await fetch(item.fullUrl, { mode: 'cors' });
       const blob = await response.blob();
