@@ -7,21 +7,31 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { FilesetResolver, PoseLandmarker, PoseLandmarkerResult } from '@mediapipe/tasks-vision';
 import {
+  FilesetResolver,
+  HandLandmarker,
+  PoseLandmarker,
+  PoseLandmarkerResult,
+} from '@mediapipe/tasks-vision';
+import {
+  AlertTriangle,
+  BookOpen,
   Camera,
   CameraOff,
   Eye,
   EyeOff,
   FlipHorizontal,
   Glasses,
+  HelpCircle,
   Layers,
   Maximize2,
   Minimize2,
   Pause,
   Play,
   RotateCcw,
+  ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Upload,
   UserCheck,
@@ -38,6 +48,18 @@ import {
   computeSolarJourneyAstronomy,
   getFallbackCoordinates,
 } from '../utils/solarJourneyEngine';
+import {
+  analyzeCameraLighting,
+  AutoLightingMetrics,
+  createInitialTrackerState,
+  DetectedHandGesture,
+  DistractionReason,
+  evaluatePostureAndFocus,
+  HandLandmarkPoint,
+  detectHandGestures,
+  PostureFocusTrackerState,
+} from '../utils/cameraAnalytics';
+import GestureTutorialOverlay from './GestureTutorialOverlay';
 
 export type LightingThemeMode = 'solar-24h' | 'studio' | 'oled-black';
 export type TrackingLifecycleState =
@@ -65,6 +87,12 @@ const POSE_MODEL_PATHS = [
   '/mediapipe/models/pose_landmarker_lite.task',
   'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task',
 ];
+
+const HAND_MODEL_PATHS = [
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task',
+];
+
+const GESTURE_TUTORIAL_SEEN_KEY = 'apes_camera_gesture_tutorial_v1';
 
 // MediaPipe Pose Skeleton connections for clean PiP overlay feedback
 const POSE_CONNECTIONS: [number, number][] = [
@@ -245,6 +273,32 @@ export default function RealisticBoyMotionMirror({
   const [solarPhaseLabel, setSolarPhaseLabel] = useState<string>('24H Solar Sync');
   const [customGlbName, setCustomGlbName] = useState<string | null>(null);
 
+  // Study Focus Guard, Subtle Slouch Tips, Auto-Adjust Lighting & Interactive Gesture Tutorial
+  const [autoAdjustLighting, setAutoAdjustLighting] = useState<boolean>(true);
+  const [lightingMetrics, setLightingMetrics] = useState<AutoLightingMetrics>({
+    meanLuma: 128,
+    contrastSpan: 100,
+    isLowLight: false,
+    brightnessFactor: 1,
+    contrastFactor: 1,
+    filterCss: 'none',
+  });
+  const [focusGuardEnabled, setFocusGuardEnabled] = useState<boolean>(true);
+  const [activePostureTip, setActivePostureTip] = useState<string | null>(null);
+  const [distractionAlert, setDistractionAlert] = useState<{
+    reason: DistractionReason;
+    headline: string;
+    detail: string;
+    durationSec: number;
+  } | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState<boolean>(false);
+  const [handTrackingReady, setHandTrackingReady] = useState<boolean>(false);
+  const [lastGestureState, setLastGestureState] = useState<{
+    gesture: DetectedHandGesture;
+    timestamp: number;
+  }>({ gesture: null, timestamp: 0 });
+  const [gestureFeedbackBanner, setGestureFeedbackBanner] = useState<string | null>(null);
+
   // Refs synced into animation loop without re-initializing WebGL scene
   const trackingStateRef = useRef<TrackingLifecycleState>('off');
   trackingStateRef.current = trackingState;
@@ -259,11 +313,22 @@ export default function RealisticBoyMotionMirror({
   const lightingModeRef = useRef<LightingThemeMode>(lightingMode);
   lightingModeRef.current = lightingMode;
 
+  const autoLightingEnabledRef = useRef<boolean>(autoAdjustLighting);
+  autoLightingEnabledRef.current = autoAdjustLighting;
+
+  const focusGuardEnabledRef = useRef<boolean>(focusGuardEnabled);
+  focusGuardEnabledRef.current = focusGuardEnabled;
+
+  const tutorialOpenRef = useRef<boolean>(tutorialOpen);
+  tutorialOpenRef.current = tutorialOpen;
+
   const rigRef = useRef<RealisticBoyRig | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const poseLandmarkerRef = useRef<PoseLandmarker | null>(null);
+  const handLandmarkerRef = useRef<HandLandmarker | null>(null);
+  const visionFilesetRef = useRef<Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>> | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const solverRef = useRef<PoseRetargetingSolver>(new PoseRetargetingSolver());
   const latestPoseRef = useRef<{
@@ -271,12 +336,23 @@ export default function RealisticBoyMotionMirror({
     norm: PoseLandmark[];
     timestamp: number;
   } | null>(null);
+  const latestHandsRef = useRef<HandLandmarkPoint[][] | null>(null);
   const lastVideoTimeRef = useRef<number>(-1);
   const fpsCounterRef = useRef<{ frames: number; lastStamp: number }>({
     frames: 0,
     lastStamp: performance.now(),
   });
   const telemetryThrottleRef = useRef<number>(0);
+
+  // Analytics & Cooldown Refs
+  const lightSampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const brightenedInferCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lightingMetricsRef = useRef<AutoLightingMetrics | null>(null);
+  const lastLightEvalRef = useRef<number>(0);
+  const postureFocusStateRef = useRef<PostureFocusTrackerState>(createInitialTrackerState());
+  const slouchSnoozeUntilRef = useRef<number>(0);
+  const distractionSnoozeUntilRef = useRef<number>(0);
+  const lastDistractionClearRef = useRef<number>(0);
 
   // Stop webcam stream immediately (privacy guarantee)
   const stopCameraTracks = useCallback(() => {
@@ -294,8 +370,12 @@ export default function RealisticBoyMotionMirror({
       ctx?.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
     }
     latestPoseRef.current = null;
+    latestHandsRef.current = null;
     lastVideoTimeRef.current = -1;
     solverRef.current.reset();
+    postureFocusStateRef.current = createInitialTrackerState();
+    setActivePostureTip(null);
+    setDistractionAlert(null);
     setFpsDisplay(0);
     setTelemetry({
       personDetected: false,
@@ -314,13 +394,16 @@ export default function RealisticBoyMotionMirror({
     // Acquire BEFORE FilesetResolver loads WASM because Emscripten caches console.error.bind(console) at bootstrap
     acquireTfliteConsoleFilter();
 
-    let visionFileset: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>> | null = null;
-    for (const wasmBase of MEDIAPIPE_WASM_PATHS) {
-      try {
-        visionFileset = await FilesetResolver.forVisionTasks(wasmBase);
-        break;
-      } catch {
-        // try next source
+    let visionFileset = visionFilesetRef.current;
+    if (!visionFileset) {
+      for (const wasmBase of MEDIAPIPE_WASM_PATHS) {
+        try {
+          visionFileset = await FilesetResolver.forVisionTasks(wasmBase);
+          visionFilesetRef.current = visionFileset;
+          break;
+        } catch {
+          // try next source
+        }
       }
     }
     if (!visionFileset) {
@@ -362,7 +445,41 @@ export default function RealisticBoyMotionMirror({
     throw new Error('Unable to initialize MediaPipe Pose Landmarker model.');
   }, []);
 
-  // Start Camera + AI Pose Tracking
+  // Optional HandLandmarker loader for Pinch/Swipe gestures & mobile-phone distraction grip
+  const ensureHandLandmarker = useCallback(async () => {
+    if (handLandmarkerRef.current) {
+      setHandTrackingReady(true);
+      return handLandmarkerRef.current;
+    }
+    const fileset = visionFilesetRef.current;
+    if (!fileset) return null;
+
+    for (const modelPath of HAND_MODEL_PATHS) {
+      for (const delegate of ['GPU', 'CPU'] as const) {
+        try {
+          const hl = await HandLandmarker.createFromOptions(fileset, {
+            baseOptions: {
+              modelAssetPath: modelPath,
+              delegate,
+            },
+            runningMode: 'VIDEO',
+            numHands: 2,
+            minHandDetectionConfidence: 0.48,
+            minHandPresenceConfidence: 0.48,
+            minTrackingConfidence: 0.5,
+          });
+          handLandmarkerRef.current = hl;
+          setHandTrackingReady(true);
+          return hl;
+        } catch {
+          // try next delegate gracefully
+        }
+      }
+    }
+    return null;
+  }, []);
+
+  // Start Camera + AI Pose Tracking + Optional Hand Gestures + First-Time Tutorial
   const handleStartTracking = useCallback(async () => {
     setErrorMsg(null);
     setTrackingState('initializing');
@@ -394,9 +511,22 @@ export default function RealisticBoyMotionMirror({
       }
 
       await ensurePoseLandmarker();
+      // Warm up HandLandmarker in background so camera starts fast without blocking Pose
+      void ensureHandLandmarker();
+
       solverRef.current.reset();
+      postureFocusStateRef.current = createInitialTrackerState();
       fpsCounterRef.current = { frames: 0, lastStamp: performance.now() };
       setTrackingState('live');
+
+      // Show interactive Gesture Tutorial automatically on first camera activation
+      try {
+        if (!window.localStorage.getItem(GESTURE_TUTORIAL_SEEN_KEY)) {
+          setTutorialOpen(true);
+        }
+      } catch {
+        // Ignore storage access issues
+      }
     } catch (err) {
       stopCameraTracks();
       const message =
@@ -410,7 +540,7 @@ export default function RealisticBoyMotionMirror({
       setErrorMsg(message);
       setTrackingState('error');
     }
-  }, [ensurePoseLandmarker, stopCameraTracks]);
+  }, [ensureHandLandmarker, ensurePoseLandmarker, stopCameraTracks]);
 
   const handlePauseToggle = useCallback(() => {
     setTrackingState((prev) => {
@@ -506,44 +636,68 @@ export default function RealisticBoyMotionMirror({
     setCustomGlbName(null);
   }, [sunglassesOn]);
 
-  // Draw clean 2D pose skeleton overlay on PiP camera canvas
-  const drawCameraOverlay = useCallback((normLandmarks: PoseLandmark[], mirrored: boolean) => {
-    const canvas = overlayCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+  // Draw clean 2D pose + optional hand gesture landmarks on PiP camera canvas
+  const drawCameraOverlay = useCallback(
+    (
+      normLandmarks: PoseLandmark[] | null,
+      handLandmarks: HandLandmarkPoint[][] | null,
+      mirrored: boolean
+    ) => {
+      const canvas = overlayCanvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
 
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
 
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
-    for (const [a, b] of POSE_CONNECTIONS) {
-      const la = normLandmarks[a];
-      const lb = normLandmarks[b];
-      if (!la || !lb || (la.visibility ?? 1) < 0.35 || (lb.visibility ?? 1) < 0.35) continue;
-      const ax = (mirrored ? 1 - la.x : la.x) * w;
-      const ay = la.y * h;
-      const bx = (mirrored ? 1 - lb.x : lb.x) * w;
-      const by = lb.y * h;
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      ctx.stroke();
-    }
+      if (normLandmarks && normLandmarks.length > 0) {
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        for (const [a, b] of POSE_CONNECTIONS) {
+          const la = normLandmarks[a];
+          const lb = normLandmarks[b];
+          if (!la || !lb || (la.visibility ?? 1) < 0.35 || (lb.visibility ?? 1) < 0.35) continue;
+          const ax = (mirrored ? 1 - la.x : la.x) * w;
+          const ay = la.y * h;
+          const bx = (mirrored ? 1 - lb.x : lb.x) * w;
+          const by = lb.y * h;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(bx, by);
+          ctx.stroke();
+        }
 
-    ctx.fillStyle = '#fde047';
-    for (let i = 0; i < Math.min(29, normLandmarks.length); i++) {
-      const lm = normLandmarks[i];
-      if (!lm || (lm.visibility ?? 1) < 0.4) continue;
-      const px = (mirrored ? 1 - lm.x : lm.x) * w;
-      const py = lm.y * h;
-      ctx.beginPath();
-      ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }, []);
+        ctx.fillStyle = '#fde047';
+        for (let i = 0; i < Math.min(29, normLandmarks.length); i++) {
+          const lm = normLandmarks[i];
+          if (!lm || (lm.visibility ?? 1) < 0.4) continue;
+          const px = (mirrored ? 1 - lm.x : lm.x) * w;
+          const py = lm.y * h;
+          ctx.beginPath();
+          ctx.arc(px, py, 2.3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      if (handLandmarks && handLandmarks.length > 0) {
+        ctx.fillStyle = '#34d399';
+        for (const hand of handLandmarks) {
+          for (const idx of [0, 4, 8, 9, 12, 16, 20]) {
+            const pt = hand[idx];
+            if (!pt) continue;
+            const hx = (mirrored ? 1 - pt.x : pt.x) * w;
+            const hy = pt.y * h;
+            ctx.beginPath();
+            ctx.arc(hx, hy, idx === 4 || idx === 8 ? 3.2 : 2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    },
+    []
+  );
 
   // Main Three.js WebGL Stage + Pose Inference Loop
   useEffect(() => {
@@ -805,10 +959,41 @@ export default function RealisticBoyMotionMirror({
         }
       }
 
-      // 2. Run real-time MediaPipe Pose detection if live & video has a new frame
+      // 2. Run Auto-Adjust Lighting + Real-time MediaPipe Pose & Hand Gesture Detection
       const video = videoRef.current;
       const landmarker = poseLandmarkerRef.current;
       const activeRig = rigRef.current;
+
+      if (
+        (trackingStateRef.current === 'live' || trackingStateRef.current === 'paused') &&
+        video &&
+        video.readyState >= 2 &&
+        now - lastLightEvalRef.current >= 320
+      ) {
+        lastLightEvalRef.current = now;
+        if (!lightSampleCanvasRef.current) {
+          const sc = document.createElement('canvas');
+          sc.width = 48;
+          sc.height = 36;
+          lightSampleCanvasRef.current = sc;
+        }
+        const prevMetrics = lightingMetricsRef.current;
+        const nextMetrics = analyzeCameraLighting(
+          video,
+          lightSampleCanvasRef.current,
+          prevMetrics,
+          autoLightingEnabledRef.current
+        );
+        lightingMetricsRef.current = nextMetrics;
+        if (
+          !prevMetrics ||
+          prevMetrics.filterCss !== nextMetrics.filterCss ||
+          prevMetrics.isLowLight !== nextMetrics.isLowLight ||
+          Math.abs(prevMetrics.meanLuma - nextMetrics.meanLuma) >= 3
+        ) {
+          setLightingMetrics(nextMetrics);
+        }
+      }
 
       if (
         trackingStateRef.current === 'live' &&
@@ -819,7 +1004,33 @@ export default function RealisticBoyMotionMirror({
       ) {
         lastVideoTimeRef.current = video.currentTime;
         try {
-          const result: PoseLandmarkerResult = landmarker.detectForVideo(video, now);
+          // Use brightened offscreen canvas for inference when Auto-Adjust Lighting boosts dim scenes
+          let inferenceSource: HTMLVideoElement | HTMLCanvasElement = video;
+          const lmMetrics = lightingMetricsRef.current;
+          if (
+            autoLightingEnabledRef.current &&
+            lmMetrics &&
+            lmMetrics.brightnessFactor > 1.12 &&
+            video.videoWidth > 0 &&
+            video.videoHeight > 0
+          ) {
+            if (!brightenedInferCanvasRef.current) {
+              const bc = document.createElement('canvas');
+              bc.width = 384;
+              bc.height = 288;
+              brightenedInferCanvasRef.current = bc;
+            }
+            const bc = brightenedInferCanvasRef.current;
+            const bctx = bc.getContext('2d');
+            if (bctx) {
+              bctx.filter = lmMetrics.filterCss;
+              bctx.drawImage(video, 0, 0, bc.width, bc.height);
+              bctx.filter = 'none';
+              inferenceSource = bc;
+            }
+          }
+
+          const result: PoseLandmarkerResult = landmarker.detectForVideo(inferenceSource, now);
           const normPose = result.landmarks?.[0] as PoseLandmark[] | undefined;
           const worldPose = result.worldLandmarks?.[0] as PoseLandmark[] | undefined;
 
@@ -829,14 +1040,63 @@ export default function RealisticBoyMotionMirror({
               norm: normPose,
               timestamp: now,
             };
-            if (overlayCanvasRef.current && showCameraPip) {
-              drawCameraOverlay(normPose, retargetOptsRef.current.mirrorMode);
-            }
           } else {
             latestPoseRef.current = null;
-            if (overlayCanvasRef.current) {
+          }
+
+          // Optional HandLandmarker pass for Pinch / Swipe gestures & mobile-phone grip check
+          const handLm = handLandmarkerRef.current;
+          if (handLm) {
+            try {
+              const hRes = handLm.detectForVideo(inferenceSource, now);
+              latestHandsRef.current = (hRes.landmarks as HandLandmarkPoint[][]) || null;
+            } catch {
+              latestHandsRef.current = null;
+            }
+          }
+
+          if (overlayCanvasRef.current && showCameraPip) {
+            if (latestPoseRef.current || (latestHandsRef.current && latestHandsRef.current.length > 0)) {
+              drawCameraOverlay(
+                latestPoseRef.current?.norm ?? null,
+                latestHandsRef.current,
+                retargetOptsRef.current.mirrorMode
+              );
+            } else {
               const ctx = overlayCanvasRef.current.getContext('2d');
               ctx?.clearRect(0, 0, overlayCanvasRef.current.width, overlayCanvasRef.current.height);
+            }
+          }
+
+          // Detect Hand Gestures (Pinch & Swipe)
+          const detectedGesture = detectHandGestures(
+            latestHandsRef.current,
+            retargetOptsRef.current.mirrorMode,
+            now,
+            postureFocusStateRef.current
+          );
+          if (detectedGesture) {
+            setLastGestureState({ gesture: detectedGesture, timestamp: now });
+            if (!tutorialOpenRef.current) {
+              if (detectedGesture === 'pinch') {
+                setSunglassesOn((prev) => {
+                  const next = !prev;
+                  setGestureFeedbackBanner(
+                    next ? 'Pinch · Shades Activated' : 'Pinch · Shades Removed'
+                  );
+                  return next;
+                });
+              } else {
+                setLightingMode((prev) => {
+                  const order: LightingThemeMode[] = ['solar-24h', 'studio', 'oled-black'];
+                  const dir = detectedGesture === 'swipe_right' ? 1 : -1;
+                  const next = order[(order.indexOf(prev) + dir + order.length) % order.length];
+                  const label =
+                    next === 'solar-24h' ? '24H Sun' : next === 'studio' ? 'Studio Rim' : 'OLED Black';
+                  setGestureFeedbackBanner(`Swipe · ${label}`);
+                  return next;
+                });
+              }
             }
           }
 
@@ -853,7 +1113,8 @@ export default function RealisticBoyMotionMirror({
         }
       }
 
-      // 3. Drive Rig via Real-Time Pose Solver OR Living Idle Breathing
+      // 3. Drive Rig via Real-Time Pose Solver OR Living Idle Breathing + Evaluate Posture & Distraction
+      let currentStats: TrackingTelemetry | null = null;
       if (activeRig) {
         if (trackingStateRef.current === 'live' && latestPoseRef.current) {
           const stats = solverRef.current.solveAndApply(
@@ -864,6 +1125,7 @@ export default function RealisticBoyMotionMirror({
             dtSec,
             retargetOptsRef.current
           );
+          currentStats = stats;
           if (now - telemetryThrottleRef.current > 180) {
             telemetryThrottleRef.current = now;
             setTelemetry(stats);
@@ -880,6 +1142,41 @@ export default function RealisticBoyMotionMirror({
           ) {
             telemetryThrottleRef.current = now;
             setTelemetry((prev) => ({ ...prev, personDetected: false, confidence: 0 }));
+          }
+        }
+      }
+
+      // Evaluate Posture Tips & Large Distraction Alert (throttled every ~250ms while live & tutorial closed)
+      if (trackingStateRef.current === 'live' && !tutorialOpenRef.current && now - lastDistractionClearRef.current > 240) {
+        lastDistractionClearRef.current = now;
+        const pf = evaluatePostureAndFocus({
+          normPose: latestPoseRef.current?.norm ?? null,
+          worldPose: latestPoseRef.current?.world ?? null,
+          handLandmarks: latestHandsRef.current,
+          headYawDeg: currentStats?.headYawDeg ?? 0,
+          personDetected: Boolean(currentStats?.personDetected),
+          mirrorMode: retargetOptsRef.current.mirrorMode,
+          focusGuardEnabled: focusGuardEnabledRef.current,
+          nowMs: now,
+          state: postureFocusStateRef.current,
+        });
+
+        if (pf.isDistracted && pf.distractionReason && now > distractionSnoozeUntilRef.current) {
+          setDistractionAlert({
+            reason: pf.distractionReason,
+            headline: pf.distractionHeadline || 'Focus Distraction Detected',
+            detail:
+              pf.distractionDetail ||
+              'Return your attention to your study book to maintain deep focus.',
+            durationSec: Math.max(1, Math.round(pf.distractionDurationMs / 1000)),
+          });
+          setActivePostureTip(null);
+        } else {
+          setDistractionAlert(null);
+          if (pf.isProlongedSlouching && pf.postureTip && now > slouchSnoozeUntilRef.current) {
+            setActivePostureTip(pf.postureTip);
+          } else if (!pf.isProlongedSlouching) {
+            setActivePostureTip(null);
           }
         }
       }
@@ -925,6 +1222,10 @@ export default function RealisticBoyMotionMirror({
   useEffect(() => {
     return () => {
       stopCameraTracks();
+      if (handLandmarkerRef.current) {
+        handLandmarkerRef.current.close();
+        handLandmarkerRef.current = null;
+      }
       if (poseLandmarkerRef.current) {
         poseLandmarkerRef.current.close();
         poseLandmarkerRef.current = null;
@@ -932,6 +1233,22 @@ export default function RealisticBoyMotionMirror({
       }
     };
   }, [stopCameraTracks]);
+
+  // Auto-hide transient gesture feedback whisper after 1.6s
+  useEffect(() => {
+    if (!gestureFeedbackBanner) return;
+    const t = setTimeout(() => setGestureFeedbackBanner(null), 1600);
+    return () => clearTimeout(t);
+  }, [gestureFeedbackBanner]);
+
+  const handleCloseTutorial = useCallback(() => {
+    setTutorialOpen(false);
+    try {
+      window.localStorage.setItem(GESTURE_TUTORIAL_SEEN_KEY, 'seen');
+    } catch {
+      // Ignore storage failures
+    }
+  }, []);
 
   if (!isOpen) return null;
 
@@ -986,8 +1303,11 @@ export default function RealisticBoyMotionMirror({
               ref={videoRef}
               playsInline
               muted
-              className="w-full h-full object-cover"
-              style={{ transform: mirrorMode ? 'scaleX(-1)' : 'none' }}
+              className="w-full h-full object-cover transition-[filter] duration-300"
+              style={{
+                transform: mirrorMode ? 'scaleX(-1)' : 'none',
+                filter: autoAdjustLighting ? lightingMetrics.filterCss : 'none',
+              }}
             />
             <canvas
               ref={overlayCanvasRef}
@@ -995,8 +1315,13 @@ export default function RealisticBoyMotionMirror({
               height={180}
               className="absolute inset-0 w-full h-full pointer-events-none"
             />
-            <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-medium text-white/90">
-              Local Only
+            <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-medium text-white/90 flex items-center gap-1.5">
+              <span>Local Only</span>
+              {autoAdjustLighting && lightingMetrics.isLowLight && (
+                <span className="text-amber-300 tabular-nums">
+                  · Light +{Math.round((lightingMetrics.brightnessFactor - 1) * 100)}%
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -1097,6 +1422,126 @@ export default function RealisticBoyMotionMirror({
           </div>
         )}
 
+        {/* Brief Hand Gesture Feedback Whisper */}
+        {gestureFeedbackBanner && !distractionAlert && (
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-xl bg-[#0a0f18]/92 border border-cyan-400/40 text-xs font-semibold text-cyan-200 shadow-lg pointer-events-none">
+            {gestureFeedbackBanner}
+          </div>
+        )}
+
+        {/* Subtle Non-Intrusive Slouch / Posture Correction Tip Overlay */}
+        {activePostureTip && !distractionAlert && trackingState === 'live' && (
+          <div
+            className={`absolute ${
+              isWallpaper ? 'bottom-20 left-4' : 'bottom-24 left-4 sm:left-6'
+            } z-30 max-w-xs sm:max-w-sm rounded-xl bg-[#0b1320]/95 border border-emerald-400/35 px-3.5 py-3 text-xs text-white shadow-xl animate-in fade-in`}
+            role="status"
+            aria-live="polite"
+          >
+            <div className="flex items-start gap-2.5">
+              <Sparkles className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0 space-y-1">
+                <div className="text-[11px] font-semibold text-emerald-300">
+                  Gentle Posture Tip · Slouch Detected
+                </div>
+                <p className="text-xs text-white/85 leading-snug">{activePostureTip}</p>
+                <div className="pt-1 flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      slouchSnoozeUntilRef.current = performance.now() + 25000;
+                      setActivePostureTip(null);
+                    }}
+                    className="text-[11px] font-semibold text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                  >
+                    Got it
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      slouchSnoozeUntilRef.current = performance.now() + 180000;
+                      setActivePostureTip(null);
+                    }}
+                    className="text-[11px] text-white/50 hover:text-white/80 cursor-pointer"
+                  >
+                    Snooze 3m
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  slouchSnoozeUntilRef.current = performance.now() + 25000;
+                  setActivePostureTip(null);
+                }}
+                className="text-white/45 hover:text-white cursor-pointer shrink-0"
+                aria-label="Dismiss posture tip"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Prominent High-Impact Focus Distraction Notification Overlay */}
+        {distractionAlert && trackingState === 'live' && (
+          <div
+            className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-rose-950/65 backdrop-blur-sm animate-in fade-in"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="focus-distraction-heading"
+          >
+            <div className="w-full max-w-lg rounded-2xl bg-[#130910] border-2 border-rose-500 shadow-[0_24px_80px_rgba(244,63,94,0.45)] p-6 sm:p-7 text-white space-y-4">
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-400/50 flex items-center justify-center text-rose-300 shrink-0">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="text-xs font-bold uppercase tracking-wider text-rose-300 tabular-nums">
+                    Study Focus Alert · Off-Book for {distractionAlert.durationSec}s
+                  </div>
+                  <h3
+                    id="focus-distraction-heading"
+                    className="text-xl sm:text-2xl font-extrabold tracking-tight text-white leading-tight"
+                  >
+                    {distractionAlert.headline}
+                  </h3>
+                </div>
+              </div>
+
+              <p className="text-sm text-rose-100/90 leading-relaxed">
+                {distractionAlert.detail}
+              </p>
+
+              <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    distractionSnoozeUntilRef.current = performance.now() + 60000;
+                    setDistractionAlert(null);
+                  }}
+                  className="px-4 py-2.5 min-h-[42px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white/85 cursor-pointer transition whitespace-nowrap shrink-0"
+                >
+                  Snooze 60s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    distractionSnoozeUntilRef.current = performance.now() + 6000;
+                    postureFocusStateRef.current.distractionStartMs = null;
+                    postureFocusStateRef.current.awayStartMs = null;
+                    setDistractionAlert(null);
+                  }}
+                  className="px-5 py-2.5 min-h-[42px] rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer transition shadow-lg whitespace-nowrap shrink-0"
+                >
+                  <BookOpen className="w-4 h-4" />
+                  <span>Back to My Book</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Collapsible Tuning Popover */}
         {settingsOpen && (
           <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-30 w-[92%] max-w-md p-4 rounded-2xl bg-[#0a0f18]/95 border border-white/15 text-xs text-white shadow-2xl space-y-3">
@@ -1142,6 +1587,47 @@ export default function RealisticBoyMotionMirror({
                   Sunglasses
                 </span>
                 <span className="font-mono text-[10px]">{sunglassesOn ? 'ON' : 'OFF'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAutoAdjustLighting((p) => !p)}
+                className={`px-2.5 py-2 rounded-lg border flex items-center justify-between cursor-pointer ${
+                  autoAdjustLighting
+                    ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                    : 'bg-white/5 border-white/10 text-white/75'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Sun className="w-3.5 h-3.5" />
+                  Auto-Light
+                </span>
+                <span className="font-mono text-[10px]">
+                  {autoAdjustLighting
+                    ? lightingMetrics.isLowLight
+                      ? `BOOST ${lightingMetrics.brightnessFactor.toFixed(1)}x`
+                      : 'AUTO'
+                    : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusGuardEnabled((p) => !p);
+                  if (focusGuardEnabled) setDistractionAlert(null);
+                }}
+                className={`px-2.5 py-2 rounded-lg border flex items-center justify-between cursor-pointer ${
+                  focusGuardEnabled
+                    ? 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                    : 'bg-white/5 border-white/10 text-white/75'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  Focus Guard
+                </span>
+                <span className="font-mono text-[10px]">{focusGuardEnabled ? 'ON' : 'OFF'}</span>
               </button>
             </div>
 
@@ -1343,6 +1829,17 @@ export default function RealisticBoyMotionMirror({
             <span className="hidden sm:inline">Tune</span>
           </button>
 
+          {/* Gesture Tutorial Trigger */}
+          <button
+            type="button"
+            onClick={() => setTutorialOpen(true)}
+            className="px-2.5 py-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-xs text-white/85 flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap shrink-0"
+            title="Open Interactive Gesture & Posture Guide"
+          >
+            <HelpCircle className="w-3.5 h-3.5 text-cyan-300" />
+            <span className="hidden sm:inline">Tutorial</span>
+          </button>
+
           {/* Full-Screen Mode shortcut inside Wallpaper bottom bar too */}
           {isWallpaper && onToggleWallpaperMode && (
             <button
@@ -1356,6 +1853,15 @@ export default function RealisticBoyMotionMirror({
           )}
         </div>
       </div>
+
+      {/* First-Time / Interactive Gesture Tutorial Overlay */}
+      <GestureTutorialOverlay
+        isOpen={tutorialOpen}
+        onClose={handleCloseTutorial}
+        lastDetectedGesture={lastGestureState.gesture}
+        gestureTimestamp={lastGestureState.timestamp}
+        handTrackingReady={handTrackingReady}
+      />
     </div>
   );
 }

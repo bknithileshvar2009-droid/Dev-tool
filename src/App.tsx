@@ -168,6 +168,7 @@ import StudyHistoryModal from './components/StudyHistoryModal';
 import { StudyTrackerWidget } from './components/StudyTrackerWidget';
 import GoogleDriveModal from './components/GoogleDriveModal';
 import RealisticBoyMotionMirror from './components/RealisticBoyMotionMirror';
+import StudyGoalExplosionCanvas from './components/StudyGoalExplosionCanvas';
 import {
   STUDIO_LAYOUT_ARRANGEMENTS,
   computePresetWidgetCoordinates,
@@ -489,6 +490,8 @@ interface DashboardConfig {
     glassBg: boolean;
     quoteIndex: number;
     personalIntention: string;
+    dailyGoalHours?: number;
+    dailyGoalCompletedDate?: string;
     x: number | null;
     y: number | null;
     width: number;
@@ -675,10 +678,12 @@ const DEFAULT_CONFIG: DashboardConfig = {
     glassBg: true,
     quoteIndex: 0,
     personalIntention: 'Target: Centum in Chemistry, Physics & Mathematics',
+    dailyGoalHours: 4,
+    dailyGoalCompletedDate: undefined,
     x: null,
     y: null,
     width: 440,
-    height: 140,
+    height: 162,
   },
   nameWidget: {
     title: 'BK NITHILESHVAR',
@@ -3455,6 +3460,105 @@ export default function App() {
     setTimeout(() => setQuoteCopied(false), 2000);
   }, [activeQuote]);
 
+  // 8. Daily Study Goal Tracking & Center Particle Explosion State
+  const [goalExplosionTrigger, setGoalExplosionTrigger] = useState<number>(0);
+
+  const activeStudioTheme = useMemo(
+    () => STUDIO_THEMES.find(t => t.id === config.activeThemeId),
+    [config.activeThemeId]
+  );
+
+  const explosionThemeColors = useMemo(() => {
+    const accent =
+      config.customColors?.accent ||
+      config.widgetStyles?.global?.accentColor ||
+      activeStudioTheme?.accentColor ||
+      '#10b981';
+    const energy =
+      config.animationControls?.energyColor ||
+      activeStudioTheme?.energyColor ||
+      accent;
+    const glow =
+      config.widgetStyles?.global?.glowColor ||
+      accent;
+    const primaryText =
+      config.customColors?.primaryText ||
+      activeStudioTheme?.primaryTextColor ||
+      '#ffffff';
+    return { accent, energy, glow, primaryText };
+  }, [
+    config.customColors,
+    config.widgetStyles?.global,
+    config.animationControls?.energyColor,
+    activeStudioTheme,
+  ]);
+
+  const todayStudiedMinutes = useMemo(() => {
+    let mins = 0;
+    const seenSessionIds = new Set<string>();
+    userFocusSessions.forEach(s => {
+      if (s.sessionId && seenSessionIds.has(s.sessionId)) return;
+      if (s.sessionId) seenSessionIds.add(s.sessionId);
+      const ts = s.startTimestamp || (s.createdAt ? new Date(s.createdAt).getTime() : 0);
+      if (!ts) return;
+      if (getLocalDateString(new Date(ts)) === todayLocalDateStr) {
+        mins += Math.max(0, s.actualElapsedMinutes || 0);
+      }
+    });
+    dailyRegisterEntries.forEach(entry => {
+      if (entry.date === todayLocalDateStr && entry.status === 'completed') {
+        mins += Math.max(0, entry.durationMinutes || 0);
+      }
+    });
+    return Math.round(mins);
+  }, [userFocusSessions, dailyRegisterEntries, todayLocalDateStr]);
+
+  const motivationGoalHours = Math.max(0.5, Number(config.motivation.dailyGoalHours ?? 4));
+  const motivationGoalMinutes = Math.round(motivationGoalHours * 60);
+  const isDailyGoalCompletedToday = config.motivation.dailyGoalCompletedDate === todayLocalDateStr;
+  const dailyGoalProgressPct = isDailyGoalCompletedToday
+    ? 100
+    : Math.min(100, Math.round((todayStudiedMinutes / Math.max(1, motivationGoalMinutes)) * 100));
+
+  const prevGoalSnapshotRef = useRef<{ mins: number; targetMins: number; date: string } | null>(null);
+  useEffect(() => {
+    const prev = prevGoalSnapshotRef.current;
+    prevGoalSnapshotRef.current = {
+      mins: todayStudiedMinutes,
+      targetMins: motivationGoalMinutes,
+      date: todayLocalDateStr,
+    };
+    if (!prev || prev.date !== todayLocalDateStr) return;
+
+    const justReachedGoal =
+      prev.mins < prev.targetMins && todayStudiedMinutes >= motivationGoalMinutes;
+
+    if (justReachedGoal && !isDailyGoalCompletedToday) {
+      updateConfig(p => ({
+        ...p,
+        motivation: {
+          ...p.motivation,
+          dailyGoalCompletedDate: todayLocalDateStr,
+        },
+      }));
+      setGoalExplosionTrigger(c => c + 1);
+    }
+  }, [todayStudiedMinutes, motivationGoalMinutes, todayLocalDateStr, isDailyGoalCompletedToday]);
+
+  const handleToggleMotivationDailyGoal = useCallback(() => {
+    const completingNow = config.motivation.dailyGoalCompletedDate !== todayLocalDateStr;
+    updateConfig(p => ({
+      ...p,
+      motivation: {
+        ...p.motivation,
+        dailyGoalCompletedDate: completingNow ? todayLocalDateStr : undefined,
+      },
+    }));
+    if (completingNow) {
+      setGoalExplosionTrigger(c => c + 1);
+    }
+  }, [config.motivation.dailyGoalCompletedDate, todayLocalDateStr]);
+
   // ================= 3. BACKUP & RESTORE =================
   const handleExportBackup = () => {
     const exportData = {
@@ -5564,6 +5668,15 @@ export default function App() {
         />
       )}
 
+      {/* Center-of-Dashboard Daily Study Goal Particle Explosion Canvas */}
+      <StudyGoalExplosionCanvas
+        triggerId={goalExplosionTrigger}
+        animationIntensity={config.animationIntensity}
+        animationControls={config.animationControls}
+        themeColors={explosionThemeColors}
+        reducedMotion={config.personalization.reducedMotion || config.isWallpaperStatic}
+      />
+
       {/* ================= FLOATING ACTION CONTROLS (TOP RIGHT CORNER) ================= */}
       <div
         id="floating-hud"
@@ -5728,13 +5841,13 @@ export default function App() {
           id="motivation-widget"
           onPointerDown={e => handlePointerDown(e, 'motivation')}
           onWheel={e => handleWheelZoom(e, 'motivation')}
-          className={`dashboard-widget z-20 px-5 py-4 flex flex-col justify-between ${
+          className={`dashboard-widget z-20 px-4 py-3.5 flex flex-col justify-between ${
             config.optionalFeatures.widgetCustomization ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           } ${getWidgetMaterialClass(config.motivation.glassBg)} ${focusedWidget === 'motivation' ? 'widget-focused' : ''} ${radiusClass}`}
           style={{
             width: motivationBox.width,
             height: motivationBox.height,
-            minHeight: 120,
+            minHeight: 152,
             left: motivationBox.x,
             top: motivationBox.y,
             ...getWidgetComputedStyle('motivation'),
@@ -5877,15 +5990,110 @@ export default function App() {
             </div>
           </div>
 
-          {/* Bottom Intention / Target Input Bar */}
-          <div className="pt-1.5 border-t border-white/5 no-drag flex items-center justify-between text-[10px]">
-            <input
-              type="text"
-              value={config.motivation.personalIntention}
-              onChange={e => updateConfig(p => ({ ...p, motivation: { ...p.motivation, personalIntention: e.target.value } }))}
-              placeholder="Set personal study goal/intention..."
-              className="bg-transparent border-0 text-white/60 focus:text-white focus:outline-none w-full truncate placeholder-white/30 text-[10px]"
-            />
+          {/* Bottom Daily Study Goal Intention, Target Hours & Completion Trigger */}
+          <div className="pt-2 border-t border-white/10 no-drag space-y-1.5 text-[10px]">
+            <div className="flex items-center justify-between gap-2">
+              <input
+                type="text"
+                value={config.motivation.personalIntention}
+                onChange={e => updateConfig(p => ({ ...p, motivation: { ...p.motivation, personalIntention: e.target.value } }))}
+                placeholder="Define your daily study goal..."
+                className="bg-transparent border-0 text-white/75 focus:text-white focus:outline-none flex-1 min-w-0 truncate placeholder-white/30 text-[11px]"
+              />
+
+              <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                <span className="text-[10px] text-white/55">
+                  {(todayStudiedMinutes / 60).toFixed(1)}h /
+                </span>
+                <div className="flex items-center rounded-lg bg-white/5 border border-white/10 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateConfig(p => ({
+                        ...p,
+                        motivation: {
+                          ...p.motivation,
+                          dailyGoalHours: Math.max(0.5, Number(((p.motivation.dailyGoalHours ?? 4) - 0.5).toFixed(1))),
+                        },
+                      }))
+                    }
+                    className="px-1.5 py-0.5 text-white/65 hover:text-white hover:bg-white/10 cursor-pointer transition"
+                    title="Decrease daily goal hours"
+                  >
+                    -
+                  </button>
+                  <span className="px-1.5 text-[10px] font-semibold text-white/90">
+                    {motivationGoalHours}h
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextGoal = Math.min(16, Number(((config.motivation.dailyGoalHours ?? 4) + 0.5).toFixed(1)));
+                      updateConfig(p => ({
+                        ...p,
+                        motivation: {
+                          ...p.motivation,
+                          dailyGoalHours: nextGoal,
+                        },
+                      }));
+                    }}
+                    className="px-1.5 py-0.5 text-white/65 hover:text-white hover:bg-white/10 cursor-pointer transition"
+                    title="Increase daily goal hours"
+                  >
+                    +
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleToggleMotivationDailyGoal}
+                  className="px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition whitespace-nowrap shrink-0 border"
+                  style={
+                    isDailyGoalCompletedToday
+                      ? {
+                          backgroundColor: explosionThemeColors.accent,
+                          borderColor: explosionThemeColors.accent,
+                          color: (() => {
+                            const hex = explosionThemeColors.accent.replace('#', '');
+                            if (hex.length >= 6) {
+                              const r = parseInt(hex.slice(0, 2), 16);
+                              const g = parseInt(hex.slice(2, 4), 16);
+                              const b = parseInt(hex.slice(4, 6), 16);
+                              const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                              return lum > 140 ? '#04120c' : '#ffffff';
+                            }
+                            return '#ffffff';
+                          })(),
+                          boxShadow: `0 0 14px ${explosionThemeColors.glow}66`,
+                        }
+                      : {
+                          backgroundColor: 'rgba(255,255,255,0.08)',
+                          borderColor: 'rgba(255,255,255,0.16)',
+                          color: '#ffffff',
+                        }
+                  }
+                  title={
+                    isDailyGoalCompletedToday
+                      ? 'Daily study goal completed! Click to reset today.'
+                      : 'Mark today’s daily study goal as completed'
+                  }
+                >
+                  <Check className="w-3 h-3" />
+                  <span>{isDailyGoalCompletedToday ? 'Goal Done' : 'Complete Goal'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Subtle Theme-Colored Daily Goal Progress Bar */}
+            <div className="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${dailyGoalProgressPct}%`,
+                  backgroundColor: explosionThemeColors.accent,
+                }}
+              />
+            </div>
           </div>
 
           {showHandles && (

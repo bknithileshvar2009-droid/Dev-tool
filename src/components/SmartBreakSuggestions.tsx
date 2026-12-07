@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Eye, Activity, HeartPulse, Sparkles, Check, ChevronRight, ChevronLeft, Droplets, RotateCcw } from 'lucide-react';
+import { logEyeStrainResetBreak } from '../utils/eyeStrainTracker';
 
 export interface ExerciseItem {
   id: string;
@@ -86,12 +87,14 @@ interface SmartBreakSuggestionsProps {
   onCompleteExercise?: (exerciseId: string) => void;
   completedList?: string[];
   compact?: boolean;
+  uid?: string | null;
 }
 
 export default function SmartBreakSuggestions({
   onCompleteExercise,
   completedList = [],
   compact = false,
+  uid = null,
 }: SmartBreakSuggestionsProps) {
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -168,7 +171,12 @@ export default function SmartBreakSuggestions({
 
         <button
           type="button"
-          onClick={() => onCompleteExercise && onCompleteExercise(currentExercise.id)}
+          onClick={() => {
+            if (!isCompleted && currentExercise.id === 'eye-strain') {
+              void logEyeStrainResetBreak(uid, currentExercise.durationSec, 'smart_break');
+            }
+            onCompleteExercise && onCompleteExercise(currentExercise.id);
+          }}
           className={`px-2.5 py-1 rounded-xl text-[10px] font-bold transition cursor-pointer flex items-center gap-1 ${
             isCompleted
               ? 'bg-emerald-500 text-black shadow-[0_0_12px_rgba(16,185,129,0.4)]'
