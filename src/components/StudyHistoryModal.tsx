@@ -21,6 +21,7 @@ import {
   FocusSessionRecord,
   splitSessionByLocalCalendarDays,
   getLocalDateString,
+  seedFourHourStudySession,
 } from '../utils/firebase';
 import { exportStudyHistoryToPDF, formatTotalDurationHours } from '../utils/PdfExporter';
 
@@ -64,8 +65,6 @@ export default function StudyHistoryModal({
   });
   const [customEndDate, setCustomEndDate] = useState<string>(() => getLocalDateString());
   const [seedNotice, setSeedNotice] = useState<string | null>(null);
-
-  if (!isOpen) return null;
 
   // 1. Calculate Timestamps for Filtering
   const now = new Date();
@@ -223,6 +222,8 @@ export default function StudyHistoryModal({
     });
   };
 
+  if (!isOpen) return null;
+
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-in fade-in">
       <div className="w-full max-w-5xl max-h-[92vh] rounded-3xl bg-[#0b1120] border border-cyan-500/40 shadow-[0_25px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden text-white">
@@ -282,7 +283,7 @@ export default function StudyHistoryModal({
             <button
               type="button"
               onClick={async () => {
-                const ok = await import('../utils/firebase').then(m => (m as any).seedFourHourStudySession(uid || 'bk_nithileshvar_master'));
+                const ok = await seedFourHourStudySession(uid || 'bk_nithileshvar_master');
                 setSeedNotice(ok ? 'Oct 22 (4h) synced to Firebase' : 'Saved locally');
                 setTimeout(() => setSeedNotice(null), 3500);
               }}

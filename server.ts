@@ -1,3 +1,4 @@
+import http from 'node:http';
 import express from 'express';
 import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
@@ -132,11 +133,10 @@ Structure your response clearly with:
     const prompt = `Here is my reflection for today:\n\n${reflectionText}\n\nPlease generate a thoughtful daily summary and analysis based on the above.`;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash',
+      model: 'gemini-4-hydrogen',
       contents: prompt,
       config: {
         systemInstruction,
-        temperature: 0.7,
       },
     });
 
@@ -153,6 +153,8 @@ Structure your response clearly with:
 async function startServer() {
   const isProduction = process.env.NODE_ENV === 'production';
   const { port, host } = parseServerArgs();
+  const httpServer = http.createServer(app);
+  let viteInstance: ViteDevServer | null = null;
 
   if (!isProduction) {
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
@@ -160,15 +162,24 @@ async function startServer() {
       server: {
         middlewareMode: true,
         hmr: !hmrDisabled,
-        watch: hmrDisabled ? null : undefined,
+        ws: hmrDisabled ? false : { server: httpServer },
+        watch: hmrDisabled
+          ? null
+          : {
+              ignored: ['**/dist/**', '**/.aistudio/**', '**/node_modules/**'],
+            },
       },
       appType: 'spa',
     });
 
-    viteReady.catch(err => {
-      console.error('[Apesflow Vite Startup Error]:', err);
-      process.exit(1);
-    });
+    viteReady
+      .then(vite => {
+        viteInstance = vite;
+      })
+      .catch(err => {
+        console.error('[Apesflow Vite Startup Error]:', err);
+        process.exit(1);
+      });
 
     app.use((req, res, next) => {
       viteReady
@@ -186,14 +197,28 @@ async function startServer() {
     });
   }
 
-  const server = app.listen(port, host, () => {
+  httpServer.listen(port, host, () => {
     console.log(`[Apesflow Server] Running on http://${host}:${port}`);
   });
 
-  server.on('error', err => {
+  httpServer.on('error', err => {
     console.error('[Apesflow Server Listen Error]:', err);
     process.exit(1);
   });
+
+  const shutdown = () => {
+    httpServer.close(() => {
+      if (viteInstance) {
+        viteInstance.close().finally(() => process.exit(0));
+      } else {
+        process.exit(0);
+      }
+    });
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
 }
 
 startServer().catch(err => {

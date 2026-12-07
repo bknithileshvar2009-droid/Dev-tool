@@ -18,6 +18,8 @@ import {
   formatSolarHour,
   renderAnimeStudyRoomFrame,
 } from '../utils/animeStudyRoomEngine';
+import { SegmentedStudyRoomAssets } from '../utils/studyRoomSegmentation';
+import { AutonomousStudyAvatarController } from '../utils/studyRoomAvatarAI';
 import { SolarJourneyCoordinates } from '../utils/solarJourneyTypes';
 import { useSolarJourneyCoordinates } from './SolarJourneyWallpaper';
 
@@ -37,11 +39,18 @@ interface AnimeStudyRoomPreviewCanvasProps {
 // Module-level shared cache so the 4K anime room image + transparent window extraction
 // only runs once per browser session across the live wallpaper, gallery tile, and preview modal.
 let cachedRoomCanvas: HTMLCanvasElement | null = null;
-let cachedRoomPromise: Promise<HTMLCanvasElement | null> | null = null;
+const cachedSegmentedRoom: SegmentedStudyRoomAssets | null = null;
+let cachedRoomPromise: Promise<{
+  room: HTMLCanvasElement;
+  segmented: SegmentedStudyRoomAssets | null;
+} | null> | null = null;
 
-function loadTransparentAnimeRoomLayer(): Promise<HTMLCanvasElement | null> {
+function loadTransparentAnimeRoomLayer(): Promise<{
+  room: HTMLCanvasElement;
+  segmented: SegmentedStudyRoomAssets | null;
+} | null> {
   if (cachedRoomCanvas) {
-    return Promise.resolve(cachedRoomCanvas);
+    return Promise.resolve({ room: cachedRoomCanvas, segmented: cachedSegmentedRoom });
   }
   if (cachedRoomPromise) {
     return cachedRoomPromise;
@@ -55,7 +64,7 @@ function loadTransparentAnimeRoomLayer(): Promise<HTMLCanvasElement | null> {
       try {
         const processed = buildTransparentWindowRoomCanvas(img);
         cachedRoomCanvas = processed;
-        resolve(processed);
+        resolve({ room: processed, segmented: null });
       } catch {
         resolve(null);
       }
@@ -105,6 +114,8 @@ export default function AnimeStudyRoomWallpaper({
     return computeAnimeStudyRoomSkyState(now, initH, coords);
   });
 
+  const [activityLabel, setActivityLabel] = useState<string>('Focused & Smiling');
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -112,13 +123,16 @@ export default function AnimeStudyRoomWallpaper({
     if (!ctx) return;
 
     const assets = createAnimeStudyRoomAssets();
+    const avatarController = new AutonomousStudyAvatarController();
     let roomLayer: HTMLCanvasElement | null = cachedRoomCanvas;
+    let segmentedLayer: SegmentedStudyRoomAssets | null = cachedSegmentedRoom;
     let unmounted = false;
 
-    if (!roomLayer) {
-      loadTransparentAnimeRoomLayer().then(layer => {
-        if (!unmounted && layer) {
-          roomLayer = layer;
+    if (!roomLayer || !segmentedLayer) {
+      loadTransparentAnimeRoomLayer().then(loaded => {
+        if (!unmounted && loaded) {
+          roomLayer = loaded.room;
+          segmentedLayer = loaded.segmented;
         }
       });
     }
@@ -221,18 +235,22 @@ export default function AnimeStudyRoomWallpaper({
               cloudMovement: false,
               coffeeSteam: false,
               subtleWritingMotion: false,
+              autonomousAvatar: false,
             }
           : s,
         assets,
         roomLayer,
         elapsedSec,
         dt,
-        false
+        false,
+        segmentedLayer,
+        avatarController
       );
 
       if (ts - lastHudUpdate > 500) {
         lastHudUpdate = ts;
         setHudSky(skyState);
+        setActivityLabel(avatarController.getCurrentActivity().label);
       }
 
       animId = requestAnimationFrame(drawLoop);
@@ -314,6 +332,16 @@ export default function AnimeStudyRoomWallpaper({
         <span className="hidden sm:inline text-[11px] text-white/60 font-mono tabular-nums">
           {modeTag}
         </span>
+        {normalizedSettings.autonomousAvatar && normalizedSettings.showActivityLabel && (
+          <>
+            <span className="hidden md:inline text-white/35" aria-hidden="true">
+              ·
+            </span>
+            <span className="hidden md:inline text-[11px] text-emerald-300/90">
+              {activityLabel}
+            </span>
+          </>
+        )}
       </div>
     </>
   );
@@ -361,13 +389,16 @@ export function AnimeStudyRoomPreviewCanvas({
     if (!ctx) return;
 
     const assets = createAnimeStudyRoomAssets();
+    const avatarController = new AutonomousStudyAvatarController();
     let roomLayer: HTMLCanvasElement | null = cachedRoomCanvas;
+    let segmentedLayer: SegmentedStudyRoomAssets | null = cachedSegmentedRoom;
     let unmounted = false;
 
-    if (!roomLayer) {
-      loadTransparentAnimeRoomLayer().then(layer => {
-        if (!unmounted && layer) {
-          roomLayer = layer;
+    if (!roomLayer || !segmentedLayer) {
+      loadTransparentAnimeRoomLayer().then(loaded => {
+        if (!unmounted && loaded) {
+          roomLayer = loaded.room;
+          segmentedLayer = loaded.segmented;
         }
       });
     }
@@ -450,7 +481,9 @@ export function AnimeStudyRoomPreviewCanvas({
         roomLayer,
         elapsedSec,
         dt,
-        true
+        true,
+        segmentedLayer,
+        avatarController
       );
 
       if (showTelemetry && ts - lastTelemetryTs > 250) {

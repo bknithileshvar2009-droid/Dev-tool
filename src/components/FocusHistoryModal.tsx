@@ -37,8 +37,6 @@ export default function FocusHistoryModal({
   const [statusFilter, setStatusFilter] = useState<'all' | 'completed' | 'interrupted'>('all');
   const [dateRange, setDateRange] = useState<'all' | 'today' | 'week' | 'month'>('all');
 
-  if (!isOpen) return null;
-
   // Filter sessions by search, subject, status, and date range
   const filteredSessions = useMemo(() => {
     const now = new Date();
@@ -161,6 +159,8 @@ export default function FocusHistoryModal({
   }, [sessions]);
 
   const maxTrendMin = Math.max(30, ...metrics.dailyTrends.map(t => t.minutes));
+
+  if (!isOpen) return null;
 
   return (
     <div

@@ -1,4 +1,36 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+interface FirebaseAppletConfig {
+  projectId?: string;
+  apiKey?: string;
+}
+
+let cachedFirebaseConfig: FirebaseAppletConfig | null = null;
+function getFirebaseAppletConfig(): FirebaseAppletConfig {
+  if (cachedFirebaseConfig) return cachedFirebaseConfig;
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (fs.existsSync(configPath)) {
+      cachedFirebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8')) as FirebaseAppletConfig;
+      return cachedFirebaseConfig;
+    }
+  } catch {
+    // Ignore file read errors and fall back to environment variables
+  }
+  cachedFirebaseConfig = {};
+  return cachedFirebaseConfig;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export interface BreakCodeRecord {
   sessionId: string;
@@ -55,14 +87,17 @@ export async function validateFirebaseIdToken(
     return { valid: false, error: 'Firebase ID token is missing or invalid' };
   }
 
+  const appletConfig = getFirebaseAppletConfig();
   const projectId =
     expectedProjectId ||
     process.env.FIREBASE_PROJECT_ID ||
-    'gen-lang-client-0508286308';
+    appletConfig.projectId ||
+    'gen-lang-client-0494928626';
   const fbApiKey =
     apiKey ||
     process.env.FIREBASE_API_KEY ||
-    'AIzaSyBbDN8jsSRg0C8gUn5DKW1t01JzblMhaLQ';
+    appletConfig.apiKey ||
+    '';
 
   try {
     // 1. Decode JWT parts to perform structural & claim validations
@@ -319,7 +354,7 @@ export async function handleRequestBreak(
       </div>
       <h2 style="color: #ffffff; font-size: 18px; font-weight: 600; margin: 0 0 12px 0; text-align: center;">5-Minute Study Break Authorization</h2>
       <p style="color: #cbd5e1; font-size: 13px; line-height: 1.6; text-align: center; margin-bottom: 24px;">
-        A 5-minute break was requested for an active focus study session${authResult.email ? ` by <strong style="color: #f59e0b;">${authResult.email}</strong>` : ''}.
+        A 5-minute break was requested for an active focus study session${authResult.email ? ` by <strong style="color: #f59e0b;">${escapeHtml(authResult.email)}</strong>` : ''}.
       </p>
       <div style="margin: 24px 0; padding: 24px 16px; background: rgba(245, 158, 11, 0.08); border: 2px dashed #f59e0b; border-radius: 12px; text-align: center;">
         <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.15em; color: #fbbf24; margin-bottom: 8px; font-weight: 700;">Single-Use Verification Code</div>

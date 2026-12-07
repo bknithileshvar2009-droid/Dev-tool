@@ -128,8 +128,29 @@ export function exportStudyHistoryToPDF(options: {
 
   if (isPrint) {
     doc.autoPrint();
-    const pdfBlob = doc.output('bloburl');
-    window.open(pdfBlob, '_blank');
+    const pdfBlobUrl = String(doc.output('bloburl'));
+    const printFrame = document.createElement('iframe');
+    printFrame.style.position = 'fixed';
+    printFrame.style.right = '0';
+    printFrame.style.bottom = '0';
+    printFrame.style.width = '0';
+    printFrame.style.height = '0';
+    printFrame.style.border = '0';
+    printFrame.src = pdfBlobUrl;
+    printFrame.onload = () => {
+      try {
+        printFrame.contentWindow?.focus();
+        printFrame.contentWindow?.print();
+      } catch {
+        const fallbackName = `APES_AI_Study_Report_${userName.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.pdf`;
+        doc.save(fallbackName);
+      }
+      setTimeout(() => {
+        printFrame.remove();
+        URL.revokeObjectURL(pdfBlobUrl);
+      }, 60000);
+    };
+    document.body.appendChild(printFrame);
   } else {
     const filename = `APES_AI_Study_Report_${userName.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.pdf`;
     doc.save(filename);

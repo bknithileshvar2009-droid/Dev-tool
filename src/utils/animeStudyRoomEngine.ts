@@ -15,6 +15,12 @@ import {
   AnimeRoomPhase,
   AnimeStudyRoomSettings,
 } from './animeStudyRoomTypes';
+import { SegmentedStudyRoomAssets } from './studyRoomSegmentation';
+import { AutonomousStudyAvatarController } from './studyRoomAvatarAI';
+import {
+  drawAnimeStudyTableLaptop,
+  drawAnimeLaptopScreenGlow,
+} from './studyRoomTableLaptop';
 
 type RGB = [number, number, number];
 
@@ -792,8 +798,15 @@ export function renderAnimeStudyRoomFrame(
   roomLayer: HTMLCanvasElement | HTMLImageElement | null,
   elapsedSec: number,
   dtSec: number,
-  isPreview = false
+  isPreview = false,
+  segmentedRoom?: SegmentedStudyRoomAssets | null,
+  avatarController?: AutonomousStudyAvatarController | null
 ): void {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 1 || height <= 1) {
+    return;
+  }
+  const safeElapsed = Number.isFinite(elapsedSec) ? elapsedSec : 0;
+  const safeDt = Number.isFinite(dtSec) ? clamp(dtSec, 0, 0.1) : 0.016;
   const { astro } = skyState;
   const pal = computeAnimeSkyPalette(astro, settings.skyIntensity);
 
@@ -1134,10 +1147,38 @@ export function renderAnimeStudyRoomFrame(
   ctx.restore();
 
   // =========================================================================
-  // LAYER 2: 4K ANIME STUDY ROOM INTERIOR (TRANSPARENT WINDOW CUTOUT)
+  // LAYER 2: 4K ANIME STUDY ROOM INTERIOR (100% STEADY) + DAY/NIGHT EXPRESSIONS
   // =========================================================================
   if (roomLayer) {
     ctx.drawImage(roomLayer, cover.dx, cover.dy, cover.dw, cover.dh);
+    drawAnimeStudyTableLaptop(
+      ctx,
+      cover,
+      safeElapsed,
+      astro.solarAltitudeDeg,
+      settings.ledGlowStrength
+    );
+  }
+  if (avatarController) {
+    avatarController.update(
+      safeDt,
+      skyState.phase,
+      settings.animationSpeed,
+      settings.autonomousAvatar,
+      astro.solarAltitudeDeg
+    );
+    avatarController.renderCharacterAndProps(
+      ctx,
+      cover,
+      segmentedRoom,
+      sunWindowX,
+      sunWindowY,
+      astro.solarAltitudeDeg,
+      {
+        subtleWritingMotion: settings.subtleWritingMotion && !isPreview,
+        coffeeSteam: settings.coffeeSteam,
+      }
+    );
   }
 
   // =========================================================================
@@ -1171,10 +1212,10 @@ export function renderAnimeStudyRoomFrame(
       const y2 = cover.dy + strip.y2 * cover.dh;
       const mx = (x1 + x2) * 0.5;
       const my = (y1 + y2) * 0.5;
-      const rx = Math.hypot(x2 - x1, y2 - y1) * 0.62;
-      const ry = strip.radius * cover.dh * 1.45;
+      const rx = Math.max(3, Math.hypot(x2 - x1, y2 - y1) * 0.62);
+      const ry = Math.max(3, strip.radius * cover.dh * 1.45);
 
-      const ledGrad = ctx.createRadialGradient(mx, my, 2, mx, my, Math.max(rx, ry));
+      const ledGrad = ctx.createRadialGradient(mx, my, 1, mx, my, Math.max(4, rx, ry));
       ledGrad.addColorStop(0, `rgba(255, 194, 112, ${(ledAlpha * 0.36).toFixed(3)})`);
       ledGrad.addColorStop(0.45, `rgba(255, 152, 68, ${(ledAlpha * 0.16).toFixed(3)})`);
       ledGrad.addColorStop(1, 'rgba(255, 140, 60, 0)');
@@ -1184,6 +1225,17 @@ export function renderAnimeStudyRoomFrame(
       ctx.fill();
     }
     ctx.restore();
+  }
+
+  // Self-luminous laptop screen & keybed glow spilling softly across desk at twilight/night
+  if (roomLayer) {
+    drawAnimeLaptopScreenGlow(
+      ctx,
+      cover,
+      safeElapsed,
+      astro.solarAltitudeDeg,
+      lightingFactor
+    );
   }
 
   // 3C. Volumetric Sunlight / Moonlight Rays entering through the panoramic window onto the desk
@@ -1239,10 +1291,14 @@ export function renderAnimeStudyRoomFrame(
     ctx.restore();
   }
 
-  // 3D. Steaming Coffee Mug Animation (gentle rising translucent steam wisps above the desk mug)
+  // 3D. Steaming Coffee Mug Animation (follows mug whether resting on shelf OR lifted to sip!)
   if (settings.coffeeSteam) {
-    const mugX = cover.dx + COFFEE_MUG_NORM.x * cover.dw;
-    const mugY = cover.dy + COFFEE_MUG_NORM.y * cover.dh;
+    const mugNormX = avatarController ? avatarController.getPose().mugNormX : COFFEE_MUG_NORM.x;
+    const mugNormY = avatarController
+      ? avatarController.getPose().mugNormY - 0.03
+      : COFFEE_MUG_NORM.y;
+    const mugX = cover.dx + mugNormX * cover.dw;
+    const mugY = cover.dy + mugNormY * cover.dh;
     const steamColor: RGB =
       astro.solarAltitudeDeg > -2 && astro.solarAltitudeDeg < 16
         ? [255, 232, 206]
@@ -1277,8 +1333,8 @@ export function renderAnimeStudyRoomFrame(
     ctx.restore();
   }
 
-  // 3E. Subtle Natural Writing Motion (gentle micro-glint on pen nib & notebook page — zero distracting jitter)
-  if (settings.subtleWritingMotion && !isPreview) {
+  // 3E. Fallback subtle writing glint when segmented avatar layer hasn't initialized yet
+  if (settings.subtleWritingMotion && !isPreview && !(segmentedRoom && avatarController)) {
     const handX = cover.dx + WRITING_HAND_NORM.x * cover.dw;
     const handY = cover.dy + WRITING_HAND_NORM.y * cover.dh;
     const writeCycle = elapsedSec * 1.65 * settings.animationSpeed;

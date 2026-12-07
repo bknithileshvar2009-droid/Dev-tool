@@ -77,6 +77,7 @@ import {
   CheckCheck,
   BookOpen,
   Printer,
+  Camera,
 } from 'lucide-react';
 import { wallpaperProvider } from './utils/wallpaperProvider';
 import {
@@ -166,12 +167,26 @@ import BreakStatisticsWidget from './components/BreakStatisticsWidget';
 import StudyHistoryModal from './components/StudyHistoryModal';
 import { StudyTrackerWidget } from './components/StudyTrackerWidget';
 import GoogleDriveModal from './components/GoogleDriveModal';
+import RealisticBoyMotionMirror from './components/RealisticBoyMotionMirror';
 import {
   STUDIO_LAYOUT_ARRANGEMENTS,
   computePresetWidgetCoordinates,
   computeLaptopFitCoordinates,
   DashboardWidgetKey,
 } from './utils/layoutPresetsData';
+import {
+  ALL_LAYOUT_WIDGET_KEYS,
+  LayoutViewport,
+  WIDGET_MIN_SIZES,
+  WidgetBox,
+  getSafeViewport,
+  inferReferenceViewport,
+  isValidWidgetNumber,
+  loadPersistentWidgetLayout,
+  projectWidgetBox,
+  syncPersistentWidgetLayoutFromConfig,
+  unprojectWidgetBox,
+} from './utils/widgetLayoutSystem';
 import {
   STUDIO_THEMES,
   STUDIO_FONTS,
@@ -457,6 +472,8 @@ interface DashboardConfig {
   optionalFeatures: OptionalFeaturesConfig;
   personalization: PersonalizationConfig;
   layoutMode?: 'grid' | 'freeform';
+  layoutViewport?: LayoutViewport;
+  hasCustomLayout?: boolean;
   selectedGridPresetId?: string;
   gridGaps?: number;
   gridMargins?: number;
@@ -848,10 +865,27 @@ export default function App() {
       const saved = localStorage.getItem('flocus_dashboard_config');
       if (saved) {
         const parsed = JSON.parse(saved);
+        const persistedLayout = loadPersistentWidgetLayout();
+        const mergeWidgetPos = <T extends Record<string, any>>(
+          key: DashboardWidgetKey,
+          def: T,
+          raw: any
+        ): T => {
+          const merged: any = { ...def, ...(raw || {}) };
+          const savedBox = persistedLayout?.widgets?.[key];
+          if ((!isValidWidgetNumber(merged.x) || !isValidWidgetNumber(merged.y)) && savedBox) {
+            merged.x = savedBox.x;
+            merged.y = savedBox.y;
+            if (!isValidWidgetNumber(merged.width) || merged.width <= 0) merged.width = savedBox.width;
+            if (!isValidWidgetNumber(merged.height) || merged.height <= 0) merged.height = savedBox.height;
+          }
+          return merged;
+        };
+
         return {
           ...DEFAULT_CONFIG,
           ...parsed,
-          scratchpad: parsed.scratchpad ? { ...DEFAULT_CONFIG.scratchpad, ...parsed.scratchpad } : DEFAULT_CONFIG.scratchpad,
+          scratchpad: mergeWidgetPos('scratchpad', DEFAULT_CONFIG.scratchpad!, parsed.scratchpad),
           routineMode: parsed.routineMode || 'school',
           animationIntensity: parsed.animationIntensity ?? 1.0,
           isWallpaperStatic: parsed.isWallpaperStatic ?? false,
@@ -868,7 +902,9 @@ export default function App() {
           customColors: { ...DEFAULT_CONFIG.customColors, ...(parsed.customColors || {}) },
           widgetStyle: parsed.widgetStyle || DEFAULT_CONFIG.widgetStyle,
           activeThemeId: parsed.activeThemeId || DEFAULT_CONFIG.activeThemeId,
-          layoutMode: parsed.layoutMode || DEFAULT_CONFIG.layoutMode,
+          layoutMode: parsed.layoutMode || (persistedLayout?.hasCustomLayout ? 'freeform' : DEFAULT_CONFIG.layoutMode),
+          layoutViewport: parsed.layoutViewport || persistedLayout?.referenceViewport,
+          hasCustomLayout: parsed.hasCustomLayout ?? persistedLayout?.hasCustomLayout ?? false,
           selectedGridPresetId: parsed.selectedGridPresetId || DEFAULT_CONFIG.selectedGridPresetId,
           gridGaps: parsed.gridGaps ?? DEFAULT_CONFIG.gridGaps,
           gridMargins: parsed.gridMargins ?? DEFAULT_CONFIG.gridMargins,
@@ -885,15 +921,16 @@ export default function App() {
           bgBrightness: parsed.bgBrightness ?? 100,
           bgSaturation: parsed.bgSaturation ?? 100,
           wallpaperScaling: parsed.wallpaperScaling || 'cover',
-          motivation: { ...DEFAULT_CONFIG.motivation, ...(parsed.motivation || {}) },
-          nameWidget: { ...DEFAULT_CONFIG.nameWidget, ...(parsed.nameWidget || {}) },
-          clock: { ...DEFAULT_CONFIG.clock, ...(parsed.clock || {}) },
-          countdown: { ...DEFAULT_CONFIG.countdown, ...(parsed.countdown || {}) },
-          tasks: { ...DEFAULT_CONFIG.tasks, ...(parsed.tasks || {}) },
-          notification: { ...DEFAULT_CONFIG.notification, ...(parsed.notification || {}) },
-          calendar: { ...DEFAULT_CONFIG.calendar, ...(parsed.calendar || {}) },
-          pomodoro: { ...DEFAULT_CONFIG.pomodoro, ...(parsed.pomodoro || {}) },
-          breakStats: { ...DEFAULT_CONFIG.breakStats, ...(parsed.breakStats || {}) },
+          motivation: mergeWidgetPos('motivation', DEFAULT_CONFIG.motivation, parsed.motivation),
+          nameWidget: mergeWidgetPos('nameWidget', DEFAULT_CONFIG.nameWidget, parsed.nameWidget),
+          clock: mergeWidgetPos('clock', DEFAULT_CONFIG.clock, parsed.clock),
+          countdown: mergeWidgetPos('countdown', DEFAULT_CONFIG.countdown, parsed.countdown),
+          tasks: mergeWidgetPos('tasks', DEFAULT_CONFIG.tasks, parsed.tasks),
+          notification: mergeWidgetPos('notification', DEFAULT_CONFIG.notification, parsed.notification),
+          calendar: mergeWidgetPos('calendar', DEFAULT_CONFIG.calendar, parsed.calendar),
+          pomodoro: mergeWidgetPos('pomodoro', DEFAULT_CONFIG.pomodoro, parsed.pomodoro),
+          breakStats: mergeWidgetPos('breakStats', DEFAULT_CONFIG.breakStats, parsed.breakStats),
+          studyTracker: mergeWidgetPos('studyTracker', DEFAULT_CONFIG.studyTracker!, parsed.studyTracker),
           solarJourney: sanitizeSolarJourneySettings(
             parsed.solarJourney || loadLocalSolarJourneySettings()
           ),
@@ -904,6 +941,22 @@ export default function App() {
       }
     } catch {
       // ignore
+    }
+    const persistedLayout = loadPersistentWidgetLayout();
+    if (persistedLayout && Object.keys(persistedLayout.widgets).length > 0) {
+      const hydrated: any = {
+        ...DEFAULT_CONFIG,
+        layoutMode: persistedLayout.hasCustomLayout ? 'freeform' : DEFAULT_CONFIG.layoutMode,
+        layoutViewport: persistedLayout.referenceViewport,
+        hasCustomLayout: persistedLayout.hasCustomLayout,
+      };
+      for (const k of ALL_LAYOUT_WIDGET_KEYS) {
+        const b = persistedLayout.widgets[k];
+        if (b && hydrated[k]) {
+          hydrated[k] = { ...hydrated[k], x: b.x, y: b.y, width: b.width, height: b.height };
+        }
+      }
+      return hydrated;
     }
     return DEFAULT_CONFIG;
   });
@@ -1267,6 +1320,22 @@ export default function App() {
     } catch { return null; }
   });
 
+  // Realistic 3D Boy Live AI Motion Tracking state
+  const [motionMirrorModalOpen, setMotionMirrorModalOpen] = useState<boolean>(false);
+  const [motionMirrorWallpaperActive, setMotionMirrorWallpaperActive] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('flocus_3d_boy_wallpaper_active') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('flocus_3d_boy_wallpaper_active', String(motionMirrorWallpaperActive));
+    } catch {}
+  }, [motionMirrorWallpaperActive]);
+
   const handleQuickSaveLayout = (slot: 'A' | 'B') => {
     const snapshot = {
       clock: config.clock,
@@ -1570,15 +1639,48 @@ export default function App() {
   const [dailySummarySearch, setDailySummarySearch] = useState('');
   const [registerSuccessPulse, setRegisterSuccessPulse] = useState(false);
 
-  const [viewportWidth, setViewportWidth] = useState(() => typeof window !== 'undefined' ? window.innerWidth : 1280);
+  const [viewportSize, setViewportSize] = useState<LayoutViewport>(() =>
+    typeof window !== 'undefined'
+      ? getSafeViewport(window.innerWidth, window.innerHeight)
+      : { width: 1280, height: 720 }
+  );
+  const viewportWidth = viewportSize.width;
+  const viewportSizeRef = useRef<LayoutViewport>(viewportSize);
+  viewportSizeRef.current = viewportSize;
+
+  const syncViewportDimensions = useCallback(() => {
+    const next = getSafeViewport(window.innerWidth, window.innerHeight);
+    setViewportSize(prev =>
+      prev.width === next.width && prev.height === next.height ? prev : next
+    );
+  }, []);
 
   useEffect(() => {
-    const handleResize = () => {
-      setViewportWidth(window.innerWidth);
-    };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
+    window.addEventListener('resize', syncViewportDimensions);
+    return () => window.removeEventListener('resize', syncViewportDimensions);
+  }, [syncViewportDimensions]);
+
+  const activeReferenceViewport = useMemo<LayoutViewport>(() => {
+    return inferReferenceViewport(config, viewportSize);
+  }, [config, viewportSize]);
+
+  const activeReferenceViewportRef = useRef<LayoutViewport>(activeReferenceViewport);
+  activeReferenceViewportRef.current = activeReferenceViewport;
+
+  const getProjectedWidgetBox = useCallback(
+    (widgetKey: DashboardWidgetKey, options?: { overrideHeight?: number }): WidgetBox => {
+      const entry = (config as any)[widgetKey];
+      const defaults = WIDGET_MIN_SIZES[widgetKey];
+      const canonicalBox: WidgetBox = {
+        x: isValidWidgetNumber(entry?.x) ? entry.x : 30,
+        y: isValidWidgetNumber(entry?.y) ? entry.y : 24,
+        width: isValidWidgetNumber(entry?.width) && entry.width > 0 ? entry.width : defaults.defaultW,
+        height: isValidWidgetNumber(entry?.height) && entry.height > 0 ? entry.height : defaults.defaultH,
+      };
+      return projectWidgetBox(canonicalBox, activeReferenceViewport, viewportSize, options);
+    },
+    [config, activeReferenceViewport, viewportSize]
+  );
 
   // Canvas ref
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1630,6 +1732,11 @@ export default function App() {
     initY: number;
     initW: number;
     initH: number;
+    currentX: number;
+    currentY: number;
+    currentW: number;
+    currentH: number;
+    moved: boolean;
   }>({
     type: null,
     widget: null,
@@ -1639,6 +1746,11 @@ export default function App() {
     initY: 0,
     initW: 0,
     initH: 0,
+    currentX: 0,
+    currentY: 0,
+    currentW: 0,
+    currentH: 0,
+    moved: false,
   });
 
   // Save config helper
@@ -1648,6 +1760,7 @@ export default function App() {
       const next = updater(prev);
       try {
         localStorage.setItem('flocus_dashboard_config', JSON.stringify(next));
+        syncPersistentWidgetLayoutFromConfig(next, viewportSizeRef.current);
       } catch {
         // ignore
       }
@@ -1868,9 +1981,10 @@ export default function App() {
     return await deleteDailyRegistryEntry(currentUser.uid, date, entryId);
   }, [currentUser]);
 
-  // Responsive Layout: Fit all widgets for Laptop screens
+  // Responsive Layout: Fit all widgets for Laptop screens (explicit user action only)
   const applyLaptopFitLayout = useCallback(() => {
-    const coords = computeLaptopFitCoordinates(window.innerWidth, window.innerHeight);
+    const vp = getSafeViewport(window.innerWidth, window.innerHeight);
+    const coords = computeLaptopFitCoordinates(vp.width, vp.height);
     updateConfig(prev => {
       const next = { ...prev };
       (Object.keys(coords) as DashboardWidgetKey[]).forEach(k => {
@@ -1888,6 +2002,8 @@ export default function App() {
       return {
         ...next,
         layoutMode: 'freeform',
+        layoutViewport: vp,
+        hasCustomLayout: true,
         freeformLayout: coords,
       };
     });
@@ -2320,6 +2436,14 @@ export default function App() {
     finalX = Math.round(Math.max(10, Math.min(window.innerWidth - targetW - 10, finalX)));
     finalY = Math.round(Math.max(10, Math.min(window.innerHeight - targetH - 10, finalY)));
 
+    const currentVp = getSafeViewport(window.innerWidth, window.innerHeight);
+    const refVp = config.layoutViewport || activeReferenceViewportRef.current || currentVp;
+    const canonicalBox = unprojectWidgetBox(
+      { x: finalX, y: finalY, width: targetW, height: targetH },
+      refVp,
+      currentVp
+    );
+
     if (mode === 'swap' && placementModal.occupiedBy) {
       const occKey = placementModal.occupiedBy;
       const occOld = (config as any)[occKey];
@@ -2327,11 +2451,14 @@ export default function App() {
 
       updateConfig(prev => ({
         ...prev,
+        layoutMode: 'freeform',
+        layoutViewport: prev.layoutViewport || refVp,
+        hasCustomLayout: true,
         [widgetKey]: {
           ...prev[widgetKey],
           visible: true,
-          x: occOld?.x ?? finalX,
-          y: occOld?.y ?? finalY,
+          x: occOld?.x ?? canonicalBox.x,
+          y: occOld?.y ?? canonicalBox.y,
         },
         [occKey]: {
           ...prev[occKey],
@@ -2340,26 +2467,39 @@ export default function App() {
         },
         freeformLayout: {
           ...(prev.freeformLayout || {}),
-          [widgetKey]: { x: occOld?.x ?? finalX, y: occOld?.y ?? finalY, width: targetW, height: targetH },
-          [occKey]: { x: selfOld?.x ?? 50, y: selfOld?.y ?? 50, width: occOld?.width || 360, height: occOld?.height || 180 },
+          [widgetKey]: {
+            x: occOld?.x ?? canonicalBox.x,
+            y: occOld?.y ?? canonicalBox.y,
+            width: prev[widgetKey]?.width || canonicalBox.width,
+            height: prev[widgetKey]?.height || canonicalBox.height,
+          },
+          [occKey]: {
+            x: selfOld?.x ?? 50,
+            y: selfOld?.y ?? 50,
+            width: occOld?.width || 360,
+            height: occOld?.height || 180,
+          },
         },
       }));
     } else {
       updateConfig(prev => ({
         ...prev,
+        layoutMode: 'freeform',
+        layoutViewport: prev.layoutViewport || refVp,
+        hasCustomLayout: true,
         [widgetKey]: {
           ...prev[widgetKey],
           visible: true,
-          x: finalX,
-          y: finalY,
+          x: canonicalBox.x,
+          y: canonicalBox.y,
         },
         freeformLayout: {
           ...(prev.freeformLayout || {}),
           [widgetKey]: {
-            x: finalX,
-            y: finalY,
-            width: targetW,
-            height: targetH,
+            x: canonicalBox.x,
+            y: canonicalBox.y,
+            width: prev[widgetKey]?.width || canonicalBox.width,
+            height: prev[widgetKey]?.height || canonicalBox.height,
           },
         },
       }));
@@ -2432,6 +2572,7 @@ export default function App() {
       setConfig(mergedConfig);
       try {
         localStorage.setItem('flocus_dashboard_config', JSON.stringify(mergedConfig));
+        syncPersistentWidgetLayoutFromConfig(mergedConfig, viewportSizeRef.current);
       } catch {}
     }
 
@@ -3753,7 +3894,7 @@ export default function App() {
     return () => clearInterval(interval);
   }, [focusSessionState, focusEndTimestamp, breakEndTimestamp]);
 
-  // 5. Detect Fullscreen API changes
+  // 5. Detect Fullscreen API changes (NEVER reset, rearrange, or overwrite saved widget positions)
   useEffect(() => {
     const handleFullscreenChange = () => {
       const isCurrentlyFullscreen = !!(
@@ -3763,8 +3904,27 @@ export default function App() {
         (document as any).msFullscreenElement
       );
       setIsFullscreen(isCurrentlyFullscreen);
-      applyLaptopFitLayout();
-      window.dispatchEvent(new Event('resize'));
+
+      const hudEl = document.getElementById('floating-hud');
+      if (isCurrentlyFullscreen) {
+        document.body.classList.add('fullscreen-locked');
+        setDrawerOpen(false);
+        if (hudEl) {
+          hudEl.style.display = 'none';
+        }
+      } else {
+        document.body.classList.remove('fullscreen-locked');
+        if (hudEl) {
+          hudEl.style.display = 'flex';
+        }
+      }
+
+      // Update workspace dimensions only — proportional scaling preserves exact relative positions
+      // and restores exact Normal Mode coordinates on exit without mutating saved state.
+      syncViewportDimensions();
+      requestAnimationFrame(syncViewportDimensions);
+      window.setTimeout(syncViewportDimensions, 120);
+
       if (!isCurrentlyFullscreen && focusSessionState === 'running') {
         const exitTime = Date.now();
         setFullscreenExitTimestamp(exitTime);
@@ -3783,7 +3943,7 @@ export default function App() {
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
       document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
     };
-  }, [focusSessionState, applyLaptopFitLayout]);
+  }, [focusSessionState, syncViewportDimensions]);
 
   const requestFullscreenStudy = async () => {
     try {
@@ -4368,15 +4528,14 @@ export default function App() {
     return { activeSlot, nextSlot, slotProgress };
   }, [currentTime, config.routineMode]);
 
-  // Recenter widgets intelligently
+  // Recenter widgets intelligently (explicit user action only)
   const recenterWidgets = useCallback(() => {
-    const sw = window.innerWidth;
-    const sh = window.innerHeight;
+    const vp = getSafeViewport(window.innerWidth, window.innerHeight);
+    const sw = vp.width;
+    const sh = vp.height;
 
     // Responsive dynamic gap: clamp(1rem, 2.5vh, 2.5rem)
     const gapY = Math.max(16, Math.min(40, Math.round(sh * 0.025)));
-    const gapX = Math.max(16, Math.min(32, Math.round(sw * 0.015)));
-    const bottomReserved = Math.max(52, Math.round(sh * 0.065));
 
     // If active layout mode is Grid with a selected 50-grid arrangement preset:
     if (config.layoutMode === 'grid') {
@@ -4392,6 +4551,8 @@ export default function App() {
       );
       updateConfig(prev => ({
         ...prev,
+        layoutViewport: vp,
+        hasCustomLayout: false,
         clock: { ...prev.clock, ...coords.clock },
         countdown: { ...prev.countdown, ...coords.countdown },
         nameWidget: { ...prev.nameWidget, ...coords.nameWidget },
@@ -4408,14 +4569,21 @@ export default function App() {
           width: 380,
           height: 300,
         },
+        studyTracker: prev.studyTracker ? {
+          ...prev.studyTracker,
+          x: coords.studyTracker?.x ?? Math.max(20, Math.round((sw - 640) / 2)),
+          y: coords.studyTracker?.y ?? Math.max(20, Math.round((sh - 480) / 2)),
+        } : DEFAULT_CONFIG.studyTracker,
       }));
       return;
     }
 
     // Strictly enforce multi-column Laptop Fit layout for all screens without collapsing into mobile stacks
-    const coords = computeLaptopFitCoordinates(Math.max(1200, sw), Math.max(700, sh));
+    const coords = computeLaptopFitCoordinates(sw, sh);
     updateConfig(prev => ({
       ...prev,
+      layoutViewport: vp,
+      hasCustomLayout: false,
       nameWidget: { ...prev.nameWidget, ...coords.nameWidget },
       clock: { ...prev.clock, ...coords.clock },
       countdown: { ...prev.countdown, ...coords.countdown },
@@ -4425,6 +4593,7 @@ export default function App() {
       motivation: { ...prev.motivation, ...coords.motivation },
       pomodoro: { ...prev.pomodoro, ...coords.pomodoro },
       scratchpad: { ...prev.scratchpad, ...coords.scratchpad },
+      studyTracker: prev.studyTracker ? { ...prev.studyTracker, ...(coords.studyTracker || {}) } : DEFAULT_CONFIG.studyTracker,
     }));
   }, [
     config.layoutMode,
@@ -4432,77 +4601,52 @@ export default function App() {
     updateConfig,
   ]);
 
-  const hasAutoRecenteredRef = useRef(false);
+  // Initialize ONLY widgets that have never been positioned before (x === null || y === null).
+  // NEVER overwrite or reset any widget that already has saved custom coordinates!
+  const hasAutoInitializedMissingRef = useRef(false);
   useEffect(() => {
-    const needsCenter =
-      config.clock.x === null ||
-      config.clock.y === null ||
-      config.nameWidget.x === null ||
-      config.notification.x === null ||
-      config.countdown.x === null ||
-      config.tasks.x === null ||
-      config.calendar.x === null ||
-      config.motivation.x === null ||
-      config.pomodoro?.x === null ||
-      config.pomodoro?.y === null ||
-      config.scratchpad?.x === null ||
-      config.scratchpad?.y === null;
+    const missingKeys = ALL_LAYOUT_WIDGET_KEYS.filter(key => {
+      const entry = (config as any)[key];
+      return entry && (!isValidWidgetNumber(entry.x) || !isValidWidgetNumber(entry.y));
+    });
 
-    if (needsCenter && !hasAutoRecenteredRef.current) {
-      hasAutoRecenteredRef.current = true;
-      recenterWidgets();
-    } else if (!needsCenter) {
-      hasAutoRecenteredRef.current = false;
-    }
-  }, [
-    config.clock.x,
-    config.clock.y,
-    config.nameWidget.x,
-    config.notification.x,
-    config.countdown.x,
-    config.tasks.x,
-    config.calendar.x,
-    config.motivation.x,
-    config.pomodoro?.x,
-    config.pomodoro?.y,
-    config.scratchpad?.x,
-    config.scratchpad?.y,
-    recenterWidgets,
-  ]);
+    if (missingKeys.length > 0 && !hasAutoInitializedMissingRef.current) {
+      hasAutoInitializedMissingRef.current = true;
+      const vp = getSafeViewport(window.innerWidth, window.innerHeight);
+      const refVp = config.layoutViewport || vp;
+      const defaults = computeLaptopFitCoordinates(refVp.width, refVp.height);
 
-  // Sync fullscreen change & window resize with dynamic layout rebalancing
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      const isFull = !!(document.fullscreenElement || (document as any).webkitFullscreenElement);
-      setIsFullscreen(isFull);
-      const hudEl = document.getElementById('floating-hud');
-      if (isFull) {
-        document.body.classList.add('fullscreen-locked');
-        setDrawerOpen(false);
-        if (hudEl) {
-          hudEl.style.display = 'none';
+      updateConfig(prev => {
+        const next: any = {
+          ...prev,
+          layoutViewport: prev.layoutViewport || refVp,
+        };
+        for (const key of missingKeys) {
+          const cur = next[key];
+          if (!cur) continue;
+          const fallbackCoord = (defaults as any)[key];
+          const minDef = WIDGET_MIN_SIZES[key];
+          next[key] = {
+            ...cur,
+            x: isValidWidgetNumber(cur.x) ? cur.x : (fallbackCoord?.x ?? Math.max(20, Math.round((refVp.width - minDef.defaultW) / 2))),
+            y: isValidWidgetNumber(cur.y) ? cur.y : (fallbackCoord?.y ?? 120),
+            width: isValidWidgetNumber(cur.width) && cur.width > 0 ? cur.width : (fallbackCoord?.width ?? minDef.defaultW),
+            height: isValidWidgetNumber(cur.height) && cur.height > 0 ? cur.height : (fallbackCoord?.height ?? minDef.defaultH),
+          };
         }
-      } else {
-        document.body.classList.remove('fullscreen-locked');
-        if (hudEl) {
-          hudEl.style.display = 'flex';
-        }
+        return next;
+      });
+    } else if (missingKeys.length === 0) {
+      hasAutoInitializedMissingRef.current = false;
+      // Lazily persist layoutViewport once for existing layouts without moving any widget
+      if (!config.layoutViewport) {
+        const inferred = inferReferenceViewport(config, viewportSizeRef.current);
+        updateConfig(prev =>
+          prev.layoutViewport ? prev : { ...prev, layoutViewport: inferred }
+        );
       }
-    };
-
-    const handleResize = () => {
-      // Do not overwrite user widget positions on window resize
-    };
-
-    document.addEventListener('fullscreenchange', handleFullscreenChange);
-    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
-    window.addEventListener('resize', handleResize);
-    return () => {
-      document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
-      window.removeEventListener('resize', handleResize);
-    };
-  }, []);
+    }
+  }, [config, updateConfig]);
 
   useEffect(() => {
     if (zenMode) {
@@ -4781,6 +4925,7 @@ export default function App() {
     if (!el) return;
 
     if (handle) {
+      el.classList.add('dragging');
       dragResizeState.current = {
         type: 'resize',
         widget: widgetName,
@@ -4791,6 +4936,11 @@ export default function App() {
         initY: el.offsetTop,
         initW: el.offsetWidth,
         initH: el.offsetHeight,
+        currentX: el.offsetLeft,
+        currentY: el.offsetTop,
+        currentW: el.offsetWidth,
+        currentH: el.offsetHeight,
+        moved: false,
       };
       e.stopPropagation();
       e.preventDefault();
@@ -4798,6 +4948,7 @@ export default function App() {
     }
 
     if (target.closest('.dashboard-widget')) {
+      el.classList.add('dragging');
       dragResizeState.current = {
         type: 'drag',
         widget: widgetName,
@@ -4807,12 +4958,46 @@ export default function App() {
         initY: el.offsetTop,
         initW: el.offsetWidth,
         initH: el.offsetHeight,
+        currentX: el.offsetLeft,
+        currentY: el.offsetTop,
+        currentW: el.offsetWidth,
+        currentH: el.offsetHeight,
+        moved: false,
       };
       e.preventDefault();
     }
   };
 
   useEffect(() => {
+    const commitDraggedBox = (widgetKey: DashboardWidgetKey, screenBox: WidgetBox) => {
+      const currentVp = getSafeViewport(window.innerWidth, window.innerHeight);
+      const refVp = activeReferenceViewportRef.current || currentVp;
+      const canonical = unprojectWidgetBox(screenBox, refVp, currentVp);
+
+      updateConfig(prev => ({
+        ...prev,
+        layoutMode: 'freeform',
+        layoutViewport: prev.layoutViewport || refVp,
+        hasCustomLayout: true,
+        [widgetKey]: {
+          ...(prev as any)[widgetKey],
+          x: canonical.x,
+          y: canonical.y,
+          width: canonical.width,
+          height: canonical.height,
+        },
+        freeformLayout: {
+          ...(prev.freeformLayout || {}),
+          [widgetKey]: {
+            x: canonical.x,
+            y: canonical.y,
+            width: canonical.width,
+            height: canonical.height,
+          },
+        },
+      }));
+    };
+
     const onPointerMove = (e: PointerEvent) => {
       const state = dragResizeState.current;
       if (!state.type || !state.widget || !config.optionalFeatures.widgetCustomization) return;
@@ -4830,14 +5015,11 @@ export default function App() {
         el.style.left = `${nx}px`;
         el.style.top = `${ny}px`;
 
-        updateConfig(prev => ({
-          ...prev,
-          [state.widget!]: {
-            ...prev[state.widget!],
-            x: nx,
-            y: ny,
-          },
-        }));
+        state.currentX = nx;
+        state.currentY = ny;
+        state.currentW = el.offsetWidth;
+        state.currentH = el.offsetHeight;
+        state.moved = true;
       } else if (state.type === 'resize' && state.handle) {
         const dx = e.clientX - state.startX;
         const dy = e.clientY - state.startY;
@@ -4846,8 +5028,9 @@ export default function App() {
         let newLeft = state.initX;
         let newTop = state.initY;
 
-        const minW = state.widget === 'nameWidget' ? 280 : state.widget === 'tasks' ? 260 : 260;
-        const minH = state.widget === 'nameWidget' ? 70 : state.widget === 'tasks' ? 200 : 100;
+        const minSpec = WIDGET_MIN_SIZES[state.widget] || { minW: 260, minH: 100 };
+        const minW = minSpec.minW;
+        const minH = minSpec.minH;
 
         if (state.handle.includes('e')) newW = Math.max(minW, state.initW + dx);
         if (state.handle.includes('s')) newH = Math.max(minH, state.initH + dy);
@@ -4860,25 +5043,38 @@ export default function App() {
           newTop = state.initY + (state.initH - newH);
         }
 
+        newLeft = Math.max(4, Math.min(window.innerWidth - newW - 4, newLeft));
+        newTop = Math.max(4, Math.min(window.innerHeight - newH - 4, newTop));
+
         el.style.width = `${newW}px`;
         el.style.height = `${newH}px`;
         el.style.left = `${newLeft}px`;
         el.style.top = `${newTop}px`;
 
-        updateConfig(prev => ({
-          ...prev,
-          [state.widget!]: {
-            ...prev[state.widget!],
-            width: newW,
-            height: newH,
-            x: newLeft,
-            y: newTop,
-          },
-        }));
+        state.currentX = newLeft;
+        state.currentY = newTop;
+        state.currentW = newW;
+        state.currentH = newH;
+        state.moved = true;
       }
     };
 
     const onPointerUp = () => {
+      const state = dragResizeState.current;
+      if (state.widget) {
+        const el = getWidgetRef(state.widget);
+        if (el) {
+          el.classList.remove('dragging');
+        }
+        if (state.moved) {
+          commitDraggedBox(state.widget, {
+            x: state.currentX,
+            y: state.currentY,
+            width: state.currentW,
+            height: state.currentH,
+          });
+        }
+      }
       dragResizeState.current = {
         type: null,
         widget: null,
@@ -4888,14 +5084,21 @@ export default function App() {
         initY: 0,
         initW: 0,
         initH: 0,
+        currentX: 0,
+        currentY: 0,
+        currentW: 0,
+        currentH: 0,
+        moved: false,
       };
     };
 
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
     };
   }, [updateConfig, config.optionalFeatures.widgetCustomization]);
 
@@ -4904,21 +5107,34 @@ export default function App() {
     widget: DashboardWidgetKey
   ) => {
     if (!config.optionalFeatures.widgetCustomization) return;
+    if (isFullscreen || zenMode || isFocusModeActive) return;
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.05 : 0.95;
-    const minW = widget === 'nameWidget' ? 280 : widget === 'tasks' ? 260 : 260;
-    const minH = widget === 'nameWidget' ? 70 : widget === 'tasks' ? 200 : 100;
+    const minSpec = WIDGET_MIN_SIZES[widget] || { minW: 260, minH: 100 };
+    const refVp = activeReferenceViewportRef.current || getSafeViewport(window.innerWidth, window.innerHeight);
     updateConfig(prev => {
       const current = (prev as any)[widget];
-      const newW = Math.max(minW, Math.min(window.innerWidth * 0.9, Math.round(current.width * factor)));
-      const newH = Math.max(minH, Math.min(window.innerHeight * 0.8, Math.round(current.height * factor)));
+      const newW = Math.max(minSpec.minW, Math.min(refVp.width * 0.9, Math.round((current.width || minSpec.minW) * factor)));
+      const newH = Math.max(minSpec.minH, Math.min(refVp.height * 0.85, Math.round((current.height || minSpec.minH) * factor)));
       return {
         ...prev,
+        layoutMode: 'freeform',
+        layoutViewport: prev.layoutViewport || refVp,
+        hasCustomLayout: true,
         [widget]: {
           ...current,
           width: newW,
           height: newH,
+        },
+        freeformLayout: {
+          ...(prev.freeformLayout || {}),
+          [widget]: {
+            x: current.x ?? 40,
+            y: current.y ?? 40,
+            width: newW,
+            height: newH,
+          },
         },
       };
     });
@@ -4937,12 +5153,25 @@ export default function App() {
   const dayOfWeekStr = config.clock.showDay ? `${DAYS[currentTime.getDay()]}, ` : '';
   const dateFormatted = `${dayOfWeekStr}${currentTime.getDate()} ${MONTHS[currentTime.getMonth()]} ${currentTime.getFullYear()}`;
 
-  const clockScaleFactor = Math.min((config.clock.width || 580) / 460, (config.clock.height || 180) / 130);
-  const clockFontSize = Math.max(28, Math.min(130, Math.round(clockScaleFactor * 56)));
+  const motivationBox = getProjectedWidgetBox('motivation');
+  const nameWidgetBox = getProjectedWidgetBox('nameWidget');
+  const clockBox = getProjectedWidgetBox('clock');
+  const countdownBox = getProjectedWidgetBox('countdown');
+  const notificationBox = getProjectedWidgetBox('notification');
+  const calendarBox = getProjectedWidgetBox('calendar');
+  const tasksBox = getProjectedWidgetBox('tasks');
+  const pomodoroBox = getProjectedWidgetBox('pomodoro');
+  const scratchpadBox = getProjectedWidgetBox('scratchpad', {
+    overrideHeight: scratchpadCollapsed ? 54 : undefined,
+  });
+  const studyTrackerBox = getProjectedWidgetBox('studyTracker');
+
+  const clockScaleFactor = Math.min((clockBox.width || 580) / 460, (clockBox.height || 180) / 130);
+  const clockFontSize = Math.max(28, Math.min(165, Math.round(clockScaleFactor * 56)));
   const dateFontSize = Math.max(11, Math.round(clockFontSize * 0.18));
 
-  const countdownScaleFactor = Math.min((config.countdown.width || 460) / 440, (config.countdown.height || 170) / 130);
-  const cdDayFontSize = Math.max(32, Math.min(95, Math.round(countdownScaleFactor * 52)));
+  const countdownScaleFactor = Math.min((countdownBox.width || 460) / 440, (countdownBox.height || 170) / 130);
+  const cdDayFontSize = Math.max(32, Math.min(125, Math.round(countdownScaleFactor * 52)));
 
   const targetTime = new Date(config.countdown.targetDate).getTime();
   const nowTime = currentTime.getTime();
@@ -5289,7 +5518,14 @@ export default function App() {
       }`}
     >
       {/* ================= CINEMATIC ANIMATED BACKDROP & WALLPAPER LAYER ================= */}
-      {isAnimeStudyRoomActive(config.activeWallpaper, config.wallpaperUrl) ? (
+      {motionMirrorWallpaperActive ? (
+        <RealisticBoyMotionMirror
+          mode="wallpaper"
+          isOpen={true}
+          isWallpaperModeActive={motionMirrorWallpaperActive}
+          onToggleWallpaperMode={(active) => setMotionMirrorWallpaperActive(active)}
+        />
+      ) : isAnimeStudyRoomActive(config.activeWallpaper, config.wallpaperUrl) ? (
         <AnimeStudyRoomWallpaper
           settings={config.animeStudyRoom}
           reducedMotion={config.personalization.reducedMotion}
@@ -5428,8 +5664,24 @@ export default function App() {
           <span className="hidden md:inline font-sans font-bold tracking-wide text-white">Study Command Center</span>
         </button>
 
-
-
+        {/* Realistic 3D Boy — Live AI Motion Tracking Button */}
+        <button
+          onClick={() => {
+            if (motionMirrorWallpaperActive) {
+              setMotionMirrorWallpaperActive(false);
+            }
+            setMotionMirrorModalOpen(true);
+          }}
+          title="3D Boy Live AI Motion Tracking"
+          aria-label="Open 3D Boy Live AI Motion Tracking"
+          className={`p-2.5 sm:p-3 min-w-[44px] min-h-[44px] sm:min-w-[48px] sm:min-h-[48px] rounded-2xl hud-btn cursor-pointer flex items-center justify-center border transition shadow-sm ${
+            motionMirrorWallpaperActive || motionMirrorModalOpen
+              ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300'
+              : 'bg-black/40 hover:bg-black/60 border-white/10 text-cyan-300 hover:text-white'
+          }`}
+        >
+          <Camera className="w-4 h-4 sm:w-5 sm:h-5" />
+        </button>
 
         {/* Fullscreen Mode Icon */}
         <button
@@ -5480,11 +5732,11 @@ export default function App() {
             config.optionalFeatures.widgetCustomization ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           } ${getWidgetMaterialClass(config.motivation.glassBg)} ${focusedWidget === 'motivation' ? 'widget-focused' : ''} ${radiusClass}`}
           style={{
-            width: (config.motivation.width || 480),
-            height: (config.motivation.height || 165),
-            minHeight: 155,
-            left: (config.motivation.x ?? 30),
-            top: (config.motivation.y ?? 24),
+            width: motivationBox.width,
+            height: motivationBox.height,
+            minHeight: 120,
+            left: motivationBox.x,
+            top: motivationBox.y,
             ...getWidgetComputedStyle('motivation'),
           }}
         >
@@ -5658,10 +5910,10 @@ export default function App() {
             config.optionalFeatures.widgetCustomization ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           } text-center ${getWidgetMaterialClass(config.nameWidget.glassBg)} ${focusedWidget === 'nameWidget' ? 'widget-focused' : ''} ${radiusClass}`}
           style={{
-            width: config.nameWidget.width || 480,
-            height: config.nameWidget.height || 100,
-            left: config.nameWidget.x ?? 100,
-            top: config.nameWidget.y ?? 20,
+            width: nameWidgetBox.width,
+            height: nameWidgetBox.height,
+            left: nameWidgetBox.x,
+            top: nameWidgetBox.y,
             ...getWidgetComputedStyle('nameWidget'),
           }}
         >
@@ -5732,10 +5984,10 @@ export default function App() {
             config.optionalFeatures.widgetCustomization ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           } ${getClockArchClass()} ${getWidgetMaterialClass(config.clock.glassBg)} ${focusedWidget === 'clock' ? 'widget-focused' : ''} ${radiusClass}`}
           style={{
-            width: config.clock.width || 580,
-            height: config.clock.height || 180,
-            left: config.clock.x ?? 100,
-            top: config.clock.y ?? 130,
+            width: clockBox.width,
+            height: clockBox.height,
+            left: clockBox.x,
+            top: clockBox.y,
             ...getWidgetComputedStyle('clock'),
           }}
         >
@@ -5838,10 +6090,10 @@ export default function App() {
             config.optionalFeatures.widgetCustomization ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           } ${getWidgetMaterialClass(config.countdown.glassBg)} ${focusedWidget === 'countdown' ? 'widget-focused' : ''} ${radiusClass}`}
           style={{
-            width: config.countdown.width || 460,
-            height: config.countdown.height || 170,
-            left: config.countdown.x ?? 100,
-            top: config.countdown.y ?? 340,
+            width: countdownBox.width,
+            height: countdownBox.height,
+            left: countdownBox.x,
+            top: countdownBox.y,
             ...getWidgetComputedStyle('countdown'),
           }}
         >
@@ -5962,10 +6214,10 @@ export default function App() {
             config.optionalFeatures.widgetCustomization ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           } ${getWidgetMaterialClass(config.notification.glassBg)} ${focusedWidget === 'notification' ? 'widget-focused' : ''} ${radiusClass}`}
           style={{
-            width: config.notification.width || 460,
-            height: config.notification.height || 170,
-            left: config.notification.x ?? 580,
-            top: config.notification.y ?? 340,
+            width: notificationBox.width,
+            height: notificationBox.height,
+            left: notificationBox.x,
+            top: notificationBox.y,
             ...getWidgetComputedStyle('notification'),
           }}
         >
@@ -6071,10 +6323,10 @@ export default function App() {
             config.optionalFeatures.widgetCustomization ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           } ${getWidgetMaterialClass(config.calendar.glassBg)} ${focusedWidget === 'calendar' ? 'widget-focused' : ''} ${radiusClass}`}
           style={{
-            width: config.calendar.width || 380,
-            height: config.calendar.height || 340,
-            left: config.calendar.x ?? 30,
-            top: config.countdown.y ? config.countdown.y : 340,
+            width: calendarBox.width,
+            height: calendarBox.height,
+            left: calendarBox.x,
+            top: calendarBox.y,
             ...getWidgetComputedStyle('calendar'),
           }}
         >
@@ -6212,10 +6464,10 @@ export default function App() {
             config.optionalFeatures.widgetCustomization ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           } ${getWidgetMaterialClass(config.tasks.glassBg)} ${focusedWidget === 'tasks' ? 'widget-focused' : ''} ${radiusClass}`}
           style={{
-            width: config.tasks.width || 360,
-            height: config.tasks.height || 340,
-            left: config.tasks.x ?? 1060,
-            top: config.tasks.y ?? 340,
+            width: tasksBox.width,
+            height: tasksBox.height,
+            left: tasksBox.x,
+            top: tasksBox.y,
             ...getWidgetComputedStyle('tasks'),
           }}
         >
@@ -6356,10 +6608,10 @@ export default function App() {
               : ''
           }`}
           style={{
-            width: config.pomodoro?.width || 380,
-            height: config.pomodoro?.height || 260,
-            left: config.pomodoro?.x ?? 580,
-            top: config.pomodoro?.y ?? 530,
+            width: pomodoroBox.width,
+            height: pomodoroBox.height,
+            left: pomodoroBox.x,
+            top: pomodoroBox.y,
             ...getWidgetComputedStyle('pomodoro'),
           }}
         >
@@ -6606,11 +6858,10 @@ export default function App() {
             config.optionalFeatures.widgetCustomization ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           } ${getWidgetMaterialClass(config.scratchpad?.glassBg ?? true)} ${focusedWidget === 'scratchpad' ? 'widget-focused' : ''} ${radiusClass}`}
           style={{
-            width: config.scratchpad?.width || 420,
-            height: scratchpadCollapsed ? 54 : (config.scratchpad?.height || 360),
-            left: config.scratchpad?.x ?? 50,
-            top: config.scratchpad?.y ?? 550,
-            transition: 'height 0.2s ease, width 0.2s ease',
+            width: scratchpadBox.width,
+            height: scratchpadBox.height,
+            left: scratchpadBox.x,
+            top: scratchpadBox.y,
             ...getWidgetComputedStyle('scratchpad'),
           }}
         >
@@ -6853,10 +7104,10 @@ export default function App() {
             config.optionalFeatures.widgetCustomization ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           } ${getWidgetMaterialClass(config.studyTracker?.glassBg ?? true)} ${focusedWidget === 'studyTracker' ? 'widget-focused' : ''} ${radiusClass}`}
           style={{
-            width: config.studyTracker?.width || 640,
-            height: config.studyTracker?.height || 480,
-            left: config.studyTracker?.x ?? Math.max(20, Math.round((window.innerWidth - 640) / 2)),
-            top: config.studyTracker?.y ?? 240,
+            width: studyTrackerBox.width,
+            height: studyTrackerBox.height,
+            left: studyTrackerBox.x,
+            top: studyTrackerBox.y,
             ...getWidgetComputedStyle('studyTracker'),
           }}
         >
@@ -8269,6 +8520,25 @@ export default function App() {
             </button>
 
 
+
+            {/* Realistic 3D Boy Live AI Motion Tracking Quick Button */}
+            <button
+              type="button"
+              onClick={() => { setMotionMirrorModalOpen(true); setDrawerOpen(false); }}
+              className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-xs font-medium transition cursor-pointer text-left col-span-2 sm:col-span-3 min-h-[48px]"
+              title="Open Realistic 3D Boy Live AI Motion Tracking Mirror"
+            >
+              <Camera className="w-4 h-4 text-emerald-400 shrink-0" />
+              <div className="flex-1 flex items-center justify-between">
+                <div>
+                  <span className="font-bold text-white text-xs">3D Boy — Live AI Motion Tracking</span>
+                  <span className="text-[10px] text-emerald-300/80 block">Real-time webcam body & head mirroring in 24H solar stage</span>
+                </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  {motionMirrorWallpaperActive ? '3D Wallpaper' : 'Live AI'}
+                </span>
+              </div>
+            </button>
 
             {/* 9. Daily Registry & History Quick Button */}
             <button
@@ -10684,6 +10954,20 @@ export default function App() {
             scratchpadNotes: scratchpadText,
             favouriteQuotes: favouriteQuotes,
             savedPresets: savedPresets,
+          }}
+        />
+      )}
+
+      {/* ================= REALISTIC 3D BOY LIVE AI MOTION TRACKING MODAL ================= */}
+      {motionMirrorModalOpen && !motionMirrorWallpaperActive && (
+        <RealisticBoyMotionMirror
+          mode="modal"
+          isOpen={motionMirrorModalOpen}
+          onClose={() => setMotionMirrorModalOpen(false)}
+          isWallpaperModeActive={motionMirrorWallpaperActive}
+          onToggleWallpaperMode={(active) => {
+            setMotionMirrorWallpaperActive(active);
+            if (active) setMotionMirrorModalOpen(false);
           }}
         />
       )}

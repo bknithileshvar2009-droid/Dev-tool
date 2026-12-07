@@ -628,6 +628,18 @@ export default function AnimeStudyRoomSettingsPanel({
               icon: PenTool,
               value: settings.subtleWritingMotion,
             },
+            {
+              key: 'autonomousAvatar' as const,
+              label: 'Day/Night Mood (Smile/Tired)',
+              icon: User,
+              value: settings.autonomousAvatar,
+            },
+            {
+              key: 'showActivityLabel' as const,
+              label: 'Show Mood Status',
+              icon: Clock,
+              value: settings.showActivityLabel,
+            },
           ].map(toggle => {
             const Icon = toggle.icon;
             return (

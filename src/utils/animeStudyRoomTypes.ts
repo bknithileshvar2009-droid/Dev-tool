@@ -39,6 +39,8 @@ export interface AnimeStudyRoomSettings {
   windowReflections: boolean;
   coffeeSteam: boolean;
   subtleWritingMotion: boolean;
+  autonomousAvatar: boolean;
+  showActivityLabel: boolean;
   activePreset: AnimeRoomPresetId;
   customUserPhotoUrl?: string;
   customRoomRefUrl?: string;
@@ -73,6 +75,8 @@ export const DEFAULT_ANIME_STUDY_ROOM_SETTINGS: AnimeStudyRoomSettings = {
   windowReflections: true,
   coffeeSteam: true,
   subtleWritingMotion: true,
+  autonomousAvatar: true,
+  showActivityLabel: true,
   activePreset: 'live-24h',
   customUserPhotoUrl: '',
   customRoomRefUrl: '',
@@ -240,6 +244,14 @@ export function sanitizeAnimeStudyRoomSettings(
       typeof raw.subtleWritingMotion === 'boolean'
         ? raw.subtleWritingMotion
         : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.subtleWritingMotion,
+    autonomousAvatar:
+      typeof raw.autonomousAvatar === 'boolean'
+        ? raw.autonomousAvatar
+        : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.autonomousAvatar,
+    showActivityLabel:
+      typeof raw.showActivityLabel === 'boolean'
+        ? raw.showActivityLabel
+        : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.showActivityLabel,
     activePreset: validPresets.includes(raw.activePreset as AnimeRoomPresetId)
       ? (raw.activePreset as AnimeRoomPresetId)
       : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.activePreset,

@@ -130,7 +130,7 @@ html:fullscreen, body:fullscreen, #app:fullscreen,
   max-height: 100vh !important;
   margin: 0 !important;
   margin-bottom: 0 !important;
-  padding: 12px !important;
+  padding: 0 !important;
   overflow: hidden !important;
   position: fixed !important;
   top: 0 !important;

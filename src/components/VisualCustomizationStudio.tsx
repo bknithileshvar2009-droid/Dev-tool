@@ -304,22 +304,20 @@ export default function VisualCustomizationStudio({
     currentConfig.gridAlignment || 'center'
   );
 
-  // Freeform Staged Positions & Dimensions
+  // Freeform Staged Positions & Dimensions (always mirror current live custom positions first)
   const [stagedFreeformLayout, setStagedFreeformLayout] = useState<
     Record<string, { x: number; y: number; width: number; height: number; zIndex?: number }>
   >(() => {
-    if (currentConfig.freeformLayout && Object.keys(currentConfig.freeformLayout).length > 0) {
-      return currentConfig.freeformLayout;
-    }
     const layout: Record<string, { x: number; y: number; width: number; height: number; zIndex?: number }> = {};
     ALL_WIDGET_KEYS.forEach(k => {
       const w = (currentConfig as any)[k.id];
+      const ff = currentConfig.freeformLayout?.[k.id];
       layout[k.id] = {
-        x: w?.x ?? 50,
-        y: w?.y ?? 50,
-        width: w?.width ?? 360,
-        height: w?.height ?? 160,
-        zIndex: w?.zIndex ?? 20,
+        x: typeof w?.x === 'number' ? w.x : (ff?.x ?? 50),
+        y: typeof w?.y === 'number' ? w.y : (ff?.y ?? 50),
+        width: typeof w?.width === 'number' && w.width > 0 ? w.width : (ff?.width ?? 360),
+        height: typeof w?.height === 'number' && w.height > 0 ? w.height : (ff?.height ?? 160),
+        zIndex: w?.zIndex ?? ff?.zIndex ?? 20,
       };
     });
     return layout;
@@ -681,6 +679,23 @@ export default function VisualCustomizationStudio({
       stagedWallpaperUrl
     );
 
+    const layoutExplicitlyEdited =
+      activeTab === 'arrange-layout' ||
+      activeTab === 'freeform-editor' ||
+      stagedLayoutMode !== (currentConfig.layoutMode || 'grid') ||
+      stagedGridPresetId !== (currentConfig.selectedGridPresetId || 'preset-grid-1') ||
+      stagedGridGap !== (currentConfig.gridGaps ?? 16) ||
+      stagedGridMargin !== (currentConfig.gridMargins ?? 24) ||
+      stagedGridAlignment !== (currentConfig.gridAlignment || 'center');
+
+    const pickCoords = (key: string) => {
+      if (!layoutExplicitlyEdited) return {};
+      if (stagedLayoutMode === 'grid' && (computedGridCoordinates as any)[key]) {
+        return (computedGridCoordinates as any)[key];
+      }
+      return (stagedFreeformLayout as any)[key] || {};
+    };
+
     const updates: any = {
       activeThemeId: stagedThemeId,
       activeWallpaper: isAnimeStudyRoomSelected
@@ -698,15 +713,24 @@ export default function VisualCustomizationStudio({
       bgSaturation: stagedBgSaturation,
       bgBrightness: stagedBgBrightness,
       wallpaperScaling: stagedScaling,
-      layoutMode: stagedLayoutMode,
-      selectedGridPresetId: stagedGridPresetId,
-      gridGaps: stagedGridGap,
-      gridMargins: stagedGridMargin,
-      gridAlignment: stagedGridAlignment,
-      snapToGrid: stagedSnapToGrid,
-      snapGridSize: stagedSnapSize,
-      freeformLayout: stagedFreeformLayout,
-      gridLayout: computedGridCoordinates,
+      ...(layoutExplicitlyEdited
+        ? {
+            layoutMode: stagedLayoutMode,
+            layoutViewport: { width: window.innerWidth, height: window.innerHeight },
+            hasCustomLayout: stagedLayoutMode === 'freeform',
+            selectedGridPresetId: stagedGridPresetId,
+            gridGaps: stagedGridGap,
+            gridMargins: stagedGridMargin,
+            gridAlignment: stagedGridAlignment,
+            snapToGrid: stagedSnapToGrid,
+            snapGridSize: stagedSnapSize,
+            freeformLayout: stagedFreeformLayout,
+            gridLayout: computedGridCoordinates,
+          }
+        : {
+            snapToGrid: stagedSnapToGrid,
+            snapGridSize: stagedSnapSize,
+          }),
       animationControls: {
         enabled: stagedAnimEnabled,
         intensity: stagedAnimIntensity,
@@ -725,65 +749,47 @@ export default function VisualCustomizationStudio({
         ...currentConfig.clock,
         architecture: stagedClockArch,
         visible: stagedVisibility.clock,
-        ...(stagedLayoutMode === 'grid' && computedGridCoordinates.clock
-          ? computedGridCoordinates.clock
-          : stagedFreeformLayout.clock || {}),
+        ...pickCoords('clock'),
       },
       countdown: {
         ...currentConfig.countdown,
         visible: stagedVisibility.countdown,
-        ...(stagedLayoutMode === 'grid' && computedGridCoordinates.countdown
-          ? computedGridCoordinates.countdown
-          : stagedFreeformLayout.countdown || {}),
+        ...pickCoords('countdown'),
       },
       nameWidget: {
         ...currentConfig.nameWidget,
         visible: stagedVisibility.nameWidget,
-        ...(stagedLayoutMode === 'grid' && computedGridCoordinates.nameWidget
-          ? computedGridCoordinates.nameWidget
-          : stagedFreeformLayout.nameWidget || {}),
+        ...pickCoords('nameWidget'),
       },
       tasks: {
         ...currentConfig.tasks,
         visible: stagedVisibility.tasks,
-        ...(stagedLayoutMode === 'grid' && computedGridCoordinates.tasks
-          ? computedGridCoordinates.tasks
-          : stagedFreeformLayout.tasks || {}),
+        ...pickCoords('tasks'),
       },
       notification: {
         ...currentConfig.notification,
         visible: stagedVisibility.notification,
-        ...(stagedLayoutMode === 'grid' && computedGridCoordinates.notification
-          ? computedGridCoordinates.notification
-          : stagedFreeformLayout.notification || {}),
+        ...pickCoords('notification'),
       },
       calendar: {
         ...currentConfig.calendar,
         visible: stagedVisibility.calendar,
-        ...(stagedLayoutMode === 'grid' && computedGridCoordinates.calendar
-          ? computedGridCoordinates.calendar
-          : stagedFreeformLayout.calendar || {}),
+        ...pickCoords('calendar'),
       },
       motivation: {
         ...currentConfig.motivation,
         visible: stagedVisibility.motivation,
-        ...(stagedLayoutMode === 'grid' && computedGridCoordinates.motivation
-          ? computedGridCoordinates.motivation
-          : stagedFreeformLayout.motivation || {}),
+        ...pickCoords('motivation'),
       },
       pomodoro: {
         ...currentConfig.pomodoro,
         visible: stagedVisibility.pomodoro,
-        ...(stagedLayoutMode === 'grid' && computedGridCoordinates.pomodoro
-          ? computedGridCoordinates.pomodoro
-          : stagedFreeformLayout.pomodoro || {}),
+        ...pickCoords('pomodoro'),
       },
       scratchpad: {
         ...(currentConfig as any).scratchpad,
         visible: stagedVisibility.scratchpad,
-        ...(stagedLayoutMode === 'grid' && (computedGridCoordinates as any).scratchpad
-          ? (computedGridCoordinates as any).scratchpad
-          : (stagedFreeformLayout as any).scratchpad || {}),
+        ...pickCoords('scratchpad'),
       },
       typography: stagedTypography,
       customColors: {
