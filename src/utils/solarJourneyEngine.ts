@@ -122,14 +122,10 @@ export function getFallbackCoordinates(): SolarJourneyCoordinates {
     } catch {}
   }
 
-  // Approximate longitude from browser timezone offset (15 deg per hour)
-  const tzOffsetMin = new Date().getTimezoneOffset(); // minutes behind UTC
-  const approxLon = clamp((-tzOffsetMin / 60) * 15, -180, 180);
-  // Moderate mid-latitude default (e.g. ~20°N in India/tropics or 35°N temperate)
-  const approxLat = approxLon >= 60 && approxLon <= 95 ? 13.08 : 34.0;
+  // Default configured location: Madurai, Tamil Nadu, India (9.9252° N, 78.1198° E)
   return {
-    latitude: approxLat,
-    longitude: approxLon,
+    latitude: 9.9252,
+    longitude: 78.1198,
     source: 'timezone-fallback',
   };
 }

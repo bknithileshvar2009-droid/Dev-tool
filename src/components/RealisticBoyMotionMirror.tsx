@@ -31,6 +31,7 @@ import {
   RotateCcw,
   ShieldAlert,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Sun,
   Upload,
@@ -57,6 +58,7 @@ import {
   evaluatePostureAndFocus,
   HandLandmarkPoint,
   detectHandGestures,
+  NormalizedBox,
   PostureFocusTrackerState,
 } from '../utils/cameraAnalytics';
 import GestureTutorialOverlay from './GestureTutorialOverlay';
@@ -284,12 +286,19 @@ export default function RealisticBoyMotionMirror({
     filterCss: 'none',
   });
   const [focusGuardEnabled, setFocusGuardEnabled] = useState<boolean>(true);
+  const [focusGuardDelaySec, setFocusGuardDelaySec] = useState<number>(2.6);
   const [activePostureTip, setActivePostureTip] = useState<string | null>(null);
+  const [distractionWarning, setDistractionWarning] = useState<{
+    reason: DistractionReason;
+    ratio: number;
+  } | null>(null);
   const [distractionAlert, setDistractionAlert] = useState<{
     reason: DistractionReason;
     headline: string;
     detail: string;
+    subMetrics?: string | null;
     durationSec: number;
+    refocusRatio?: number;
   } | null>(null);
   const [tutorialOpen, setTutorialOpen] = useState<boolean>(false);
   const [handTrackingReady, setHandTrackingReady] = useState<boolean>(false);
@@ -318,6 +327,9 @@ export default function RealisticBoyMotionMirror({
 
   const focusGuardEnabledRef = useRef<boolean>(focusGuardEnabled);
   focusGuardEnabledRef.current = focusGuardEnabled;
+
+  const focusGuardDelaySecRef = useRef<number>(focusGuardDelaySec);
+  focusGuardDelaySecRef.current = focusGuardDelaySec;
 
   const tutorialOpenRef = useRef<boolean>(tutorialOpen);
   tutorialOpenRef.current = tutorialOpen;
@@ -353,6 +365,7 @@ export default function RealisticBoyMotionMirror({
   const slouchSnoozeUntilRef = useRef<number>(0);
   const distractionSnoozeUntilRef = useRef<number>(0);
   const lastDistractionClearRef = useRef<number>(0);
+  const latestDetectedPhoneBoxRef = useRef<NormalizedBox | null>(null);
 
   // Stop webcam stream immediately (privacy guarantee)
   const stopCameraTracks = useCallback(() => {
@@ -371,10 +384,12 @@ export default function RealisticBoyMotionMirror({
     }
     latestPoseRef.current = null;
     latestHandsRef.current = null;
+    latestDetectedPhoneBoxRef.current = null;
     lastVideoTimeRef.current = -1;
     solverRef.current.reset();
     postureFocusStateRef.current = createInitialTrackerState();
     setActivePostureTip(null);
+    setDistractionWarning(null);
     setDistractionAlert(null);
     setFpsDisplay(0);
     setTelemetry({
@@ -636,12 +651,13 @@ export default function RealisticBoyMotionMirror({
     setCustomGlbName(null);
   }, [sunglassesOn]);
 
-  // Draw clean 2D pose + optional hand gesture landmarks on PiP camera canvas
+  // Draw clean 2D pose + optional hand gesture landmarks + mobile grip bounding box on PiP camera canvas
   const drawCameraOverlay = useCallback(
     (
       normLandmarks: PoseLandmark[] | null,
       handLandmarks: HandLandmarkPoint[][] | null,
-      mirrored: boolean
+      mirrored: boolean,
+      phoneBox: NormalizedBox | null
     ) => {
       const canvas = overlayCanvasRef.current;
       if (!canvas) return;
@@ -694,6 +710,29 @@ export default function RealisticBoyMotionMirror({
             ctx.fill();
           }
         }
+      }
+
+      // Highlight detected mobile device holding zone in PiP camera preview
+      if (phoneBox) {
+        const cx = (mirrored ? 1 - phoneBox.x : phoneBox.x) * w;
+        const cy = phoneBox.y * h;
+        const bw = Math.max(28, phoneBox.w * w);
+        const bh = Math.max(34, phoneBox.h * h);
+        const rx = cx - bw * 0.5;
+        const ry = cy - bh * 0.5;
+
+        ctx.save();
+        ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 3]);
+        ctx.strokeRect(rx, ry, bw, bh);
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.88)';
+        ctx.fillRect(rx, Math.max(0, ry - 14), Math.min(w - rx, 86), 14);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 9px sans-serif';
+        ctx.fillText('MOBILE GRIP', rx + 4, Math.max(10, ry - 4));
+        ctx.restore();
       }
     },
     []
@@ -1060,7 +1099,8 @@ export default function RealisticBoyMotionMirror({
               drawCameraOverlay(
                 latestPoseRef.current?.norm ?? null,
                 latestHandsRef.current,
-                retargetOptsRef.current.mirrorMode
+                retargetOptsRef.current.mirrorMode,
+                latestDetectedPhoneBoxRef.current
               );
             } else {
               const ctx = overlayCanvasRef.current.getContext('2d');
@@ -1146,20 +1186,39 @@ export default function RealisticBoyMotionMirror({
         }
       }
 
-      // Evaluate Posture Tips & Large Distraction Alert (throttled every ~250ms while live & tutorial closed)
-      if (trackingStateRef.current === 'live' && !tutorialOpenRef.current && now - lastDistractionClearRef.current > 240) {
+      // Evaluate Posture Tips, Mobile Device Holding & Extended Look-Away Distraction (throttled ~180ms)
+      if (trackingStateRef.current === 'live' && !tutorialOpenRef.current && now - lastDistractionClearRef.current > 180) {
         lastDistractionClearRef.current = now;
         const pf = evaluatePostureAndFocus({
           normPose: latestPoseRef.current?.norm ?? null,
           worldPose: latestPoseRef.current?.world ?? null,
           handLandmarks: latestHandsRef.current,
           headYawDeg: currentStats?.headYawDeg ?? 0,
+          headPitchDeg: currentStats?.headPitchDeg ?? 0,
+          bodyYawDeg: currentStats?.bodyYawDeg ?? 0,
           personDetected: Boolean(currentStats?.personDetected),
           mirrorMode: retargetOptsRef.current.mirrorMode,
           focusGuardEnabled: focusGuardEnabledRef.current,
+          triggerThresholdMs: focusGuardDelaySecRef.current * 1000,
           nowMs: now,
           state: postureFocusStateRef.current,
         });
+
+        latestDetectedPhoneBoxRef.current = pf.detectedPhoneBox;
+
+        if (
+          !pf.isDistracted &&
+          pf.warningReason &&
+          pf.warningBuildupRatio >= 0.18 &&
+          now > distractionSnoozeUntilRef.current
+        ) {
+          setDistractionWarning({
+            reason: pf.warningReason,
+            ratio: pf.warningBuildupRatio,
+          });
+        } else {
+          setDistractionWarning(null);
+        }
 
         if (pf.isDistracted && pf.distractionReason && now > distractionSnoozeUntilRef.current) {
           setDistractionAlert({
@@ -1167,12 +1226,14 @@ export default function RealisticBoyMotionMirror({
             headline: pf.distractionHeadline || 'Focus Distraction Detected',
             detail:
               pf.distractionDetail ||
-              'Return your attention to your study book to maintain deep focus.',
+              'Return your attention to your study book or screen to maintain deep focus.',
+            subMetrics: pf.distractionSubMetrics,
             durationSec: Math.max(1, Math.round(pf.distractionDurationMs / 1000)),
+            refocusRatio: pf.refocusRecoveryRatio,
           });
           setActivePostureTip(null);
         } else {
-          setDistractionAlert(null);
+          setDistractionAlert((prev) => (prev && prev.subMetrics === 'Simulated Test Preview' ? prev : null));
           if (pf.isProlongedSlouching && pf.postureTip && now > slouchSnoozeUntilRef.current) {
             setActivePostureTip(pf.postureTip);
           } else if (!pf.isProlongedSlouching) {
@@ -1483,60 +1544,139 @@ export default function RealisticBoyMotionMirror({
           </div>
         )}
 
+        {/* Pre-Trigger Live Warning Buildup Pill when Mobile Hold or Look-Away Begins */}
+        {distractionWarning && !distractionAlert && trackingState === 'live' && (
+          <div className="absolute top-16 left-4 sm:left-5 z-30 w-64 rounded-xl bg-[#140c12]/95 border border-amber-400/45 px-3 py-2 text-xs text-white shadow-lg pointer-events-none">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-amber-300 tabular-nums mb-1">
+              <span className="flex items-center gap-1.5">
+                {distractionWarning.reason === 'mobile_phone' ? (
+                  <Smartphone className="w-3.5 h-3.5 text-rose-400" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5 text-amber-300" />
+                )}
+                {distractionWarning.reason === 'mobile_phone'
+                  ? 'Mobile Device Grip Detected'
+                  : distractionWarning.reason === 'looking_away'
+                    ? 'Looking Away From Study'
+                    : 'Away From Desk'}
+              </span>
+              <span>{Math.round(distractionWarning.ratio * 100)}%</span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-rose-500 transition-all duration-150"
+                style={{ width: `${Math.min(100, Math.round(distractionWarning.ratio * 100))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Prominent High-Impact Focus Distraction Notification Overlay */}
-        {distractionAlert && trackingState === 'live' && (
+        {distractionAlert && (
           <div
-            className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-rose-950/65 backdrop-blur-sm animate-in fade-in"
+            className="fixed inset-0 z-[140] flex items-center justify-center p-4 bg-rose-950/75 backdrop-blur-md animate-in fade-in"
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="focus-distraction-heading"
           >
-            <div className="w-full max-w-lg rounded-2xl bg-[#130910] border-2 border-rose-500 shadow-[0_24px_80px_rgba(244,63,94,0.45)] p-6 sm:p-7 text-white space-y-4">
+            <div className="w-full max-w-xl rounded-2xl bg-[#12080e] border-2 border-rose-500 shadow-[0_28px_90px_rgba(244,63,94,0.55)] p-6 sm:p-8 text-white space-y-5">
+              {/* Top Alert Header & Icon */}
               <div className="flex items-start gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-rose-500/20 border border-rose-400/50 flex items-center justify-center text-rose-300 shrink-0">
-                  <AlertTriangle className="w-6 h-6" />
+                <div className="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-400/50 flex items-center justify-center text-rose-300 shrink-0">
+                  {distractionAlert.reason === 'mobile_phone' ? (
+                    <Smartphone className="w-7 h-7" />
+                  ) : distractionAlert.reason === 'looking_away' ? (
+                    <EyeOff className="w-7 h-7" />
+                  ) : (
+                    <AlertTriangle className="w-7 h-7" />
+                  )}
                 </div>
-                <div className="min-w-0 flex-1 space-y-1">
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="text-xs font-bold uppercase tracking-wider text-rose-300 tabular-nums">
-                    Study Focus Alert · Off-Book for {distractionAlert.durationSec}s
+                    {distractionAlert.reason === 'mobile_phone'
+                      ? 'Handheld Mobile Distraction'
+                      : distractionAlert.reason === 'looking_away'
+                        ? 'Extended Gaze Off-Book / Screen'
+                        : 'Study Desk Unattended'}
+                    {' · '}
+                    {distractionAlert.durationSec}s Elapsed
                   </div>
                   <h3
                     id="focus-distraction-heading"
-                    className="text-xl sm:text-2xl font-extrabold tracking-tight text-white leading-tight"
+                    className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white leading-tight"
                   >
                     {distractionAlert.headline}
                   </h3>
                 </div>
               </div>
 
-              <p className="text-sm text-rose-100/90 leading-relaxed">
+              {/* Main Nudge Copy */}
+              <p className="text-sm sm:text-base text-rose-100/95 leading-relaxed">
                 {distractionAlert.detail}
               </p>
 
-              <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    distractionSnoozeUntilRef.current = performance.now() + 60000;
-                    setDistractionAlert(null);
-                  }}
-                  className="px-4 py-2.5 min-h-[42px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white/85 cursor-pointer transition whitespace-nowrap shrink-0"
-                >
-                  Snooze 60s
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    distractionSnoozeUntilRef.current = performance.now() + 6000;
-                    postureFocusStateRef.current.distractionStartMs = null;
-                    postureFocusStateRef.current.awayStartMs = null;
-                    setDistractionAlert(null);
-                  }}
-                  className="px-5 py-2.5 min-h-[42px] rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer transition shadow-lg whitespace-nowrap shrink-0"
-                >
-                  <BookOpen className="w-4 h-4" />
-                  <span>Back to My Book</span>
-                </button>
+              {/* Detected Pose / Hand Telemetry Readout */}
+              {distractionAlert.subMetrics && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/10 text-xs text-white/75 flex items-center justify-between gap-2 tabular-nums">
+                  <span>Camera Detection Signal</span>
+                  <span className="font-semibold text-rose-200">{distractionAlert.subMetrics}</span>
+                </div>
+              )}
+
+              {/* Live Auto-Refocus Progress Meter when User Lowers Phone & Looks Back */}
+              {typeof distractionAlert.refocusRatio === 'number' && distractionAlert.refocusRatio > 0.05 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-emerald-300 font-semibold tabular-nums">
+                    <span>Refocusing on study material — hold steady to auto-dismiss...</span>
+                    <span>{Math.round(distractionAlert.refocusRatio * 100)}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-emerald-400 transition-all duration-150"
+                      style={{ width: `${Math.round(distractionAlert.refocusRatio * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Actions */}
+              <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-white/10">
+                <span className="text-xs text-white/55">
+                  Set down your phone and look at your book/screen to clear automatically
+                </span>
+
+                <div className="flex items-center gap-2.5 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      distractionSnoozeUntilRef.current = performance.now() + 60000;
+                      postureFocusStateRef.current.activeAlertReason = null;
+                      postureFocusStateRef.current.alertActiveSinceMs = null;
+                      postureFocusStateRef.current.mobileHoldAccumMs = 0;
+                      postureFocusStateRef.current.lookAwayAccumMs = 0;
+                      setDistractionAlert(null);
+                    }}
+                    className="px-4 py-2.5 min-h-[42px] rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white/85 cursor-pointer transition whitespace-nowrap shrink-0"
+                  >
+                    Snooze 60s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      distractionSnoozeUntilRef.current = performance.now() + 5000;
+                      postureFocusStateRef.current.activeAlertReason = null;
+                      postureFocusStateRef.current.alertActiveSinceMs = null;
+                      postureFocusStateRef.current.mobileHoldAccumMs = 0;
+                      postureFocusStateRef.current.lookAwayAccumMs = 0;
+                      postureFocusStateRef.current.awayDeskAccumMs = 0;
+                      setDistractionAlert(null);
+                    }}
+                    className="px-5 py-2.5 min-h-[42px] rounded-xl bg-rose-500 hover:bg-rose-400 text-white text-xs sm:text-sm font-bold flex items-center gap-2 cursor-pointer transition shadow-lg whitespace-nowrap shrink-0"
+                  >
+                    <BookOpen className="w-4 h-4" />
+                    <span>I&apos;m Refocused on Study</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1629,6 +1769,73 @@ export default function RealisticBoyMotionMirror({
                 </span>
                 <span className="font-mono text-[10px]">{focusGuardEnabled ? 'ON' : 'OFF'}</span>
               </button>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-white/70">
+                <span>Focus Guard Trigger Delay (Mobile &amp; Look-Away)</span>
+                <span className="font-mono text-rose-300 tabular-nums">{focusGuardDelaySec.toFixed(1)}s</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { sec: 1.8, label: 'Fast (1.8s)' },
+                    { sec: 2.6, label: 'Balanced (2.6s)' },
+                    { sec: 4.2, label: 'Relaxed (4.2s)' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.sec}
+                    type="button"
+                    onClick={() => setFocusGuardDelaySec(opt.sec)}
+                    className={`py-1.5 rounded-lg border cursor-pointer text-[11px] tabular-nums ${
+                      Math.abs(focusGuardDelaySec - opt.sec) < 0.1
+                        ? 'bg-rose-500/20 border-rose-400/50 text-rose-200 font-semibold'
+                        : 'bg-white/5 border-white/10 text-white/70 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDistractionAlert({
+                      reason: 'mobile_phone',
+                      headline: 'Mobile Device Detected in Your Hand',
+                      detail:
+                        'Camera pose tracking detected a handheld phone posture while studying. Set your mobile device aside and bring your eyes back to your book or study screen.',
+                      subMetrics: 'Simulated Test Preview',
+                      durationSec: 4,
+                      refocusRatio: 0,
+                    })
+                  }
+                  className="py-1.5 px-2 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>Test Mobile Alert</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDistractionAlert({
+                      reason: 'looking_away',
+                      headline: 'You Have Looked Away From Your Study Task',
+                      detail:
+                        'Your head and gaze have been turned away from your book or screen for an extended period. Center your gaze back on your study material to stay in deep focus.',
+                      subMetrics: 'Simulated Test Preview',
+                      durationSec: 5,
+                      refocusRatio: 0,
+                    })
+                  }
+                  className="py-1.5 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  <EyeOff className="w-3.5 h-3.5" />
+                  <span>Test Look-Away Alert</span>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-1">

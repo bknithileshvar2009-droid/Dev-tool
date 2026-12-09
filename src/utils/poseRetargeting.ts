@@ -15,6 +15,8 @@ export interface TrackingTelemetry {
   sitRatio: number; // 0 = standing, 1 = seated
   bodyYawDeg: number;
   headYawDeg: number;
+  headPitchDeg?: number;
+  headRollDeg?: number;
 }
 
 export interface RetargetOptions {
@@ -473,6 +475,8 @@ export class PoseRetargetingSolver {
 
     _euler.setFromQuaternion(_targetLocalQuat, 'YXZ');
     const headYawDeg = Math.round(THREE.MathUtils.radToDeg(_euler.y));
+    const headPitchDeg = Math.round(THREE.MathUtils.radToDeg(_euler.x));
+    const headRollDeg = Math.round(THREE.MathUtils.radToDeg(_euler.z));
 
     // Natural subtle eye blink so avatar feels alive even during live tracking
     if (tSec >= this.blinkTimer) {
@@ -697,6 +701,8 @@ export class PoseRetargetingSolver {
       sitRatio: this.sitRatioSmoothed,
       bodyYawDeg: Math.round(THREE.MathUtils.radToDeg(bodyYawRad)),
       headYawDeg,
+      headPitchDeg,
+      headRollDeg,
     };
   }
 }

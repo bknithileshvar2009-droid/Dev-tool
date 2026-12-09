@@ -25,8 +25,32 @@ export type AnimeRoomPhase =
   | 'twilight'
   | 'night';
 
+export type AnimeRoomThemeOverride =
+  | 'auto'
+  | 'morning'
+  | 'day'
+  | 'evening'
+  | 'night';
+
+export type AnimeRoomClockStyle =
+  | 'glass-modern'
+  | 'minimal-editorial'
+  | 'neon-glow'
+  | 'classic-mono';
+
+export type AnimeRoomWeatherOverride =
+  | 'auto'
+  | 'clear'
+  | 'cloudy'
+  | 'rainy'
+  | 'foggy'
+  | 'storm';
+
+export type AnimeRoomAmbientSound = 'off' | 'rain' | 'wind' | 'nature';
+
 export interface AnimeStudyRoomSettings {
   timeMode: AnimeRoomTimeMode;
+  themeOverride: AnimeRoomThemeOverride;
   manualMinutes: number; // 0..1439
   animationSpeed: number; // 0.2..2.5
   skyIntensity: number; // 50..150 (%)
@@ -41,6 +65,20 @@ export interface AnimeStudyRoomSettings {
   subtleWritingMotion: boolean;
   autonomousAvatar: boolean;
   showActivityLabel: boolean;
+  weatherEnabled: boolean;
+  weatherEffectOverride: AnimeRoomWeatherOverride;
+  lightningEnabled: boolean;
+  clockStyle: AnimeRoomClockStyle;
+  clockOpacity: number; // 15..100 (%)
+  clockUseCustomPos: boolean;
+  clockPosX: number; // 0.06..0.94 normalized viewport X
+  clockPosY: number; // 0.07..0.91 normalized viewport Y
+  clockScale: number; // 0.35..2.2
+  clockLocked: boolean;
+  ambientSound: AnimeRoomAmbientSound;
+  ambientVolume: number; // 0..100 (%)
+  ambientMuted: boolean;
+  breakReminderEnabled: boolean;
   activePreset: AnimeRoomPresetId;
   customUserPhotoUrl?: string;
   customRoomRefUrl?: string;
@@ -63,6 +101,7 @@ export const ANIME_STUDENT_AVATAR_IMAGE: string = animeStudentAvatarUrl;
 
 export const DEFAULT_ANIME_STUDY_ROOM_SETTINGS: AnimeStudyRoomSettings = {
   timeMode: 'auto',
+  themeOverride: 'auto',
   manualMinutes: 17 * 60 + 50, // 5:50 PM default when switching to manual
   animationSpeed: 1.0,
   skyIntensity: 105,
@@ -77,6 +116,20 @@ export const DEFAULT_ANIME_STUDY_ROOM_SETTINGS: AnimeStudyRoomSettings = {
   subtleWritingMotion: true,
   autonomousAvatar: true,
   showActivityLabel: true,
+  weatherEnabled: true,
+  weatherEffectOverride: 'auto',
+  lightningEnabled: true,
+  clockStyle: 'glass-modern',
+  clockOpacity: 78,
+  clockUseCustomPos: false,
+  clockPosX: 0.502,
+  clockPosY: 0.398,
+  clockScale: 1.0,
+  clockLocked: true,
+  ambientSound: 'off',
+  ambientVolume: 45,
+  ambientMuted: false,
+  breakReminderEnabled: true,
   activePreset: 'live-24h',
   customUserPhotoUrl: '',
   customRoomRefUrl: '',
@@ -192,6 +245,28 @@ export function sanitizeAnimeStudyRoomSettings(
   };
 
   const validModes: AnimeRoomTimeMode[] = ['auto', 'manual', 'accelerated'];
+  const validOverrides: AnimeRoomThemeOverride[] = [
+    'auto',
+    'morning',
+    'day',
+    'evening',
+    'night',
+  ];
+  const validClockStyles: AnimeRoomClockStyle[] = [
+    'glass-modern',
+    'minimal-editorial',
+    'neon-glow',
+    'classic-mono',
+  ];
+  const validWeatherOverrides: AnimeRoomWeatherOverride[] = [
+    'auto',
+    'clear',
+    'cloudy',
+    'rainy',
+    'foggy',
+    'storm',
+  ];
+  const validSounds: AnimeRoomAmbientSound[] = ['off', 'rain', 'wind', 'nature'];
   const validPresets: AnimeRoomPresetId[] = [
     'live-24h',
     'golden-sunset',
@@ -204,6 +279,9 @@ export function sanitizeAnimeStudyRoomSettings(
     timeMode: validModes.includes(raw.timeMode as AnimeRoomTimeMode)
       ? (raw.timeMode as AnimeRoomTimeMode)
       : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.timeMode,
+    themeOverride: validOverrides.includes(raw.themeOverride as AnimeRoomThemeOverride)
+      ? (raw.themeOverride as AnimeRoomThemeOverride)
+      : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.themeOverride,
     manualMinutes: clamp(raw.manualMinutes, 0, 1439, DEFAULT_ANIME_STUDY_ROOM_SETTINGS.manualMinutes),
     animationSpeed: clamp(raw.animationSpeed, 0.2, 2.5, DEFAULT_ANIME_STUDY_ROOM_SETTINGS.animationSpeed),
     skyIntensity: clamp(raw.skyIntensity, 50, 150, DEFAULT_ANIME_STUDY_ROOM_SETTINGS.skyIntensity),
@@ -252,6 +330,46 @@ export function sanitizeAnimeStudyRoomSettings(
       typeof raw.showActivityLabel === 'boolean'
         ? raw.showActivityLabel
         : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.showActivityLabel,
+    weatherEnabled:
+      typeof raw.weatherEnabled === 'boolean'
+        ? raw.weatherEnabled
+        : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.weatherEnabled,
+    weatherEffectOverride: validWeatherOverrides.includes(
+      raw.weatherEffectOverride as AnimeRoomWeatherOverride
+    )
+      ? (raw.weatherEffectOverride as AnimeRoomWeatherOverride)
+      : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.weatherEffectOverride,
+    lightningEnabled:
+      typeof raw.lightningEnabled === 'boolean'
+        ? raw.lightningEnabled
+        : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.lightningEnabled,
+    clockStyle: validClockStyles.includes(raw.clockStyle as AnimeRoomClockStyle)
+      ? (raw.clockStyle as AnimeRoomClockStyle)
+      : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.clockStyle,
+    clockOpacity: clamp(raw.clockOpacity, 15, 100, DEFAULT_ANIME_STUDY_ROOM_SETTINGS.clockOpacity),
+    clockUseCustomPos:
+      typeof raw.clockUseCustomPos === 'boolean'
+        ? raw.clockUseCustomPos
+        : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.clockUseCustomPos,
+    clockPosX: clamp(raw.clockPosX, 0.06, 0.94, DEFAULT_ANIME_STUDY_ROOM_SETTINGS.clockPosX),
+    clockPosY: clamp(raw.clockPosY, 0.07, 0.91, DEFAULT_ANIME_STUDY_ROOM_SETTINGS.clockPosY),
+    clockScale: clamp(raw.clockScale, 0.35, 2.2, DEFAULT_ANIME_STUDY_ROOM_SETTINGS.clockScale),
+    clockLocked:
+      typeof raw.clockLocked === 'boolean'
+        ? raw.clockLocked
+        : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.clockLocked,
+    ambientSound: validSounds.includes(raw.ambientSound as AnimeRoomAmbientSound)
+      ? (raw.ambientSound as AnimeRoomAmbientSound)
+      : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.ambientSound,
+    ambientVolume: clamp(raw.ambientVolume, 0, 100, DEFAULT_ANIME_STUDY_ROOM_SETTINGS.ambientVolume),
+    ambientMuted:
+      typeof raw.ambientMuted === 'boolean'
+        ? raw.ambientMuted
+        : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.ambientMuted,
+    breakReminderEnabled:
+      typeof raw.breakReminderEnabled === 'boolean'
+        ? raw.breakReminderEnabled
+        : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.breakReminderEnabled,
     activePreset: validPresets.includes(raw.activePreset as AnimeRoomPresetId)
       ? (raw.activePreset as AnimeRoomPresetId)
       : DEFAULT_ANIME_STUDY_ROOM_SETTINGS.activePreset,

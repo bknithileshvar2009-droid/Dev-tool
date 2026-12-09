@@ -5632,6 +5632,30 @@ export default function App() {
       ) : isAnimeStudyRoomActive(config.activeWallpaper, config.wallpaperUrl) ? (
         <AnimeStudyRoomWallpaper
           settings={config.animeStudyRoom}
+          onUpdateSettings={next => {
+            saveLocalAnimeStudyRoomSettings(next);
+            updateConfig(prev => ({ ...prev, animeStudyRoom: next }));
+          }}
+          dashboardContext={{
+            isFocusModeActive,
+            focusSessionState,
+            pomoSecondsLeft,
+            activeSubject,
+            activeTask,
+            activeGoal,
+            onToggleFocusMode: handleToggleFocusMode,
+            todaySlotActivity: currentSlotInfo.activeSlot?.activity,
+            todaySlotTime: currentSlotInfo.activeSlot?.timeLabel,
+            completedTasksCount,
+            totalTasksCount,
+            studyStreak: pomoStreak,
+            nextExamSubject: nextExam?.subject,
+            daysToNextExam,
+            todayStudiedMinutes,
+            dailyGoalMinutes: motivationGoalMinutes,
+            dailyGoalProgressPct,
+            isDailyGoalCompletedToday,
+          }}
           reducedMotion={config.personalization.reducedMotion}
           dimmer={isFocusModeActive ? Math.max(70, config.bgDimmer) : undefined}
         />
@@ -5685,63 +5709,7 @@ export default function App() {
           isFullscreen ? 'hidden pointer-events-none opacity-0' : 'flex'
         }`}
       >
-        {/* Layout Control */}
-        <button
-          onClick={applyLaptopFitLayout}
-          title="Reset Layout to Default Laptop Fit"
-          aria-label="Reset Layout"
-          className="p-2.5 sm:p-3 min-w-[44px] min-h-[44px] sm:min-w-[48px] sm:min-h-[48px] rounded-2xl hud-btn cursor-pointer flex items-center justify-center bg-black/40 hover:bg-black/60 border border-white/10 text-cyan-400 hover:text-white transition shadow-sm"
-        >
-          <Laptop className="w-4 h-4 sm:w-5 sm:h-5" />
-        </button>
-
-        {/* Click-to-Add Placement Mode Button */}
-        <button
-          onClick={() => {
-            setIsPlacementModeActive(prev => !prev);
-            if (!isPlacementModeActive) {
-              setPlacementModal({
-                isOpen: true,
-                x: Math.round(window.innerWidth / 2 - 190),
-                y: Math.round(window.innerHeight / 2 - 160),
-                occupiedBy: null,
-                occupiedWidgetLabel: null,
-              });
-            } else {
-              setPlacementModal(null);
-            }
-          }}
-          title={isPlacementModeActive ? 'Exit Widget Placement Mode' : 'Click to Add / Place Widget At Selected Location'}
-          aria-label="Toggle Widget Placement Mode"
-          className={`p-2.5 sm:p-3 min-w-[44px] min-h-[44px] sm:min-w-[48px] sm:min-h-[48px] rounded-2xl hud-btn cursor-pointer flex items-center justify-center border transition shadow-sm ${
-            isPlacementModeActive
-              ? 'bg-emerald-500/30 border-emerald-400 text-emerald-300 shadow-[0_0_20px_rgba(16,185,129,0.35)] ring-1 ring-emerald-400'
-              : 'bg-black/40 hover:bg-black/60 border-white/10 text-white/80 hover:text-white'
-          }`}
-        >
-          <Crosshair className={`w-4 h-4 sm:w-5 sm:h-5 ${isPlacementModeActive ? 'animate-spin' : ''}`} />
-        </button>
-
-
-
-        {/* Unobtrusive Background Auto Sync Status Pill */}
-        <div
-          title={isOffline ? 'Offline mode - changes saved locally' : syncStatus === 'saving' ? 'Syncing to cloud storage...' : 'Auto Sync Active - All data persistently backed up'}
-          className="px-3 py-2 min-h-[44px] sm:min-h-[48px] rounded-2xl flex items-center gap-2 bg-black/40 border border-white/10 text-xs text-white shadow-sm"
-        >
-          <span className={`w-2 h-2 rounded-full ${
-            isOffline ? 'bg-amber-400 animate-pulse' :
-            syncStatus === 'saving' ? 'bg-cyan-400 animate-ping' :
-            syncStatus === 'error' ? 'bg-rose-400' :
-            'bg-emerald-400'
-          }`} />
-          <span className="font-mono text-[11px] text-white/80 hidden sm:inline">
-            {isOffline ? 'Offline' : syncStatus === 'saving' ? 'Syncing...' : syncStatus === 'error' ? 'Sync Retry' : 'Synced'}
-          </span>
-          <span className="font-bold text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-amber-300 font-mono hidden md:inline border border-white/5">
-            BK NITHILESHVAR
-          </span>
-        </div>
+        {/* Streamlined top-right controls (Layout & Placement remain accessible in Menu) */}
 
         {/* Visual Customization Studio Button (Themes, Wallpapers, 50 Presets) */}
         <button

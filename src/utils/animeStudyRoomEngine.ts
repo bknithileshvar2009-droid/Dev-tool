@@ -20,9 +20,28 @@ import { AutonomousStudyAvatarController } from './studyRoomAvatarAI';
 import {
   drawAnimeStudyTableLaptop,
   drawAnimeLaptopScreenGlow,
+  StudyLaptopLiveState,
 } from './studyRoomTableLaptop';
+export type { StudyLaptopLiveState } from './studyRoomTableLaptop';
+import {
+  computeISTStudyAtmosphere,
+  getISTClockSnapshot,
+  ISTClockSnapshot,
+  StudyAtmosphereOptions,
+  StudyRoomAtmosphereState,
+  StudyRoomThemeId,
+} from './istStudyThemeEngine';
 
 type RGB = [number, number, number];
+
+export interface ClockScreenRect {
+  cx: number;
+  cy: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface AnimeRoomStar {
   x: number; // 0..1 inside window
@@ -73,12 +92,30 @@ export interface AnimeSteamParticle {
   freq: number;
 }
 
+export interface AnimeRainStreak {
+  x: number; // 0..1 inside window
+  y: number; // 0..1 inside window
+  len: number; // 0.03..0.09 of window height
+  speed: number; // 0.8..1.85 window heights/sec
+  alpha: number;
+}
+
+export interface AnimeWindowGlassDrop {
+  x: number; // 0.03..0.97 inside window
+  y: number; // 0..1 inside window
+  r: number; // 1.1..3.1 px
+  speed: number; // slow downward glass slide
+  wobblePhase: number;
+}
+
 export interface AnimeStudyRoomSceneAssets {
   stars: AnimeRoomStar[];
   clouds: AnimeRoomCloud[];
   cityLights: AnimeCityLight[];
   dustMotes: AnimeDustMote[];
   steam: AnimeSteamParticle[];
+  rainStreaks: AnimeRainStreak[];
+  glassDrops: AnimeWindowGlassDrop[];
   farMountainRidge: { x: number; y: number }[];
   midMountainRidge: { x: number; y: number }[];
   nearMountainRidge: { x: number; y: number }[];
@@ -88,6 +125,8 @@ export interface AnimeStudyRoomSkyState {
   astro: SolarJourneyAstronomicalState;
   phase: AnimeRoomPhase;
   phaseLabel: string;
+  themeId: StudyRoomThemeId;
+  atmosphere: StudyRoomAtmosphereState;
 }
 
 // Normalized coordinates in anime_study_room_main_1796480431613.jpg (1376x768)
@@ -156,53 +195,68 @@ function createSeededRandom(seed: number): () => number {
 }
 
 /**
- * Classifies the 7 Japanese anime study-room sky phases seamlessly from real astronomical state.
+ * Classifies the 5 real-time India Standard Time (Asia/Kolkata) themes seamlessly:
+ * - Early Morning (5:00 AM – 8:00 AM)
+ * - Daytime       (8:00 AM – 4:00 PM)
+ * - Evening       (4:00 PM – 6:30 PM)
+ * - Dusk          (6:30 PM – 8:00 PM)
+ * - Night         (8:00 PM – 5:00 AM)
  */
 export function computeAnimeStudyRoomSkyState(
   date: Date,
   effectiveHours: number,
-  coords: SolarJourneyCoordinates
+  coords: SolarJourneyCoordinates,
+  skyIntensity = 105,
+  atmosphereOptions?: StudyAtmosphereOptions
 ): AnimeStudyRoomSkyState {
-  const astro = computeSolarJourneyAstronomy(date, effectiveHours, coords);
-  const alt = astro.solarAltitudeDeg;
-  const beforeNoon = effectiveHours < astro.solarNoonHour;
+  const baseAstro = computeSolarJourneyAstronomy(date, effectiveHours, coords);
+  const atmosphere = computeISTStudyAtmosphere(effectiveHours, skyIntensity, {
+    date,
+    latitude: coords.latitude,
+    longitude: coords.longitude,
+    ...atmosphereOptions,
+  });
+
+  // Align astronomical display & avatar lighting seamlessly with the real sunrise/sunset IST atmosphere
+  const astro: SolarJourneyAstronomicalState = {
+    ...baseAstro,
+    effectiveHours: atmosphere.effectiveHours,
+    solarAltitudeDeg: atmosphere.solarAltitudeDeg,
+    sunriseHour: atmosphere.ephemeris.sunriseHour,
+    solarNoonHour: atmosphere.ephemeris.solarNoonHour,
+    sunsetHour: atmosphere.ephemeris.sunsetHour,
+    dayProgress: atmosphere.sunWindowProgress,
+    nightProgress: atmosphere.moonWindowProgress,
+    moonVisible: atmosphere.moonVisibility > 0.02,
+  };
 
   let phase: AnimeRoomPhase;
-  let phaseLabel: string;
-
-  if (alt < -12) {
-    phase = 'night';
-    phaseLabel = 'Night';
-  } else if (alt < -1.5) {
-    if (beforeNoon) {
+  switch (atmosphere.themeId) {
+    case 'early-morning':
       phase = 'sunrise';
-      phaseLabel = 'Sunrise Dawn';
-    } else {
-      phase = 'twilight';
-      phaseLabel = 'Twilight';
-    }
-  } else if (alt < 12) {
-    if (beforeNoon) {
-      phase = 'sunrise';
-      phaseLabel = 'Sunrise';
-    } else {
+      break;
+    case 'daytime':
+      phase = effectiveHours < 11.5 ? 'morning' : effectiveHours < 14 ? 'midday' : 'afternoon';
+      break;
+    case 'evening':
       phase = 'sunset';
-      phaseLabel = 'Golden Sunset';
-    }
-  } else if (alt < 32) {
-    if (beforeNoon) {
-      phase = 'morning';
-      phaseLabel = 'Morning';
-    } else {
-      phase = 'afternoon';
-      phaseLabel = 'Afternoon';
-    }
-  } else {
-    phase = 'midday';
-    phaseLabel = 'Midday';
+      break;
+    case 'dusk':
+      phase = 'twilight';
+      break;
+    case 'night':
+    default:
+      phase = 'night';
+      break;
   }
 
-  return { astro, phase, phaseLabel };
+  return {
+    astro,
+    phase,
+    phaseLabel: atmosphere.themeLabel,
+    themeId: atmosphere.themeId,
+    atmosphere,
+  };
 }
 
 /**
@@ -334,12 +388,37 @@ export function createAnimeStudyRoomAssets(): AnimeStudyRoomSceneAssets {
     });
   }
 
+  // Lightweight exterior rainfall streaks & panoramic window glass condensation droplets
+  const rainStreaks: AnimeRainStreak[] = [];
+  for (let i = 0; i < 82; i++) {
+    rainStreaks.push({
+      x: rand(),
+      y: rand(),
+      len: 0.032 + rand() * 0.058,
+      speed: 0.95 + rand() * 0.95,
+      alpha: 0.22 + rand() * 0.45,
+    });
+  }
+
+  const glassDrops: AnimeWindowGlassDrop[] = [];
+  for (let i = 0; i < 36; i++) {
+    glassDrops.push({
+      x: 0.04 + rand() * 0.92,
+      y: rand(),
+      r: 1.15 + rand() * 1.95,
+      speed: 0.014 + rand() * 0.038,
+      wobblePhase: rand() * Math.PI * 2,
+    });
+  }
+
   return {
     stars,
     clouds,
     cityLights,
     dustMotes,
     steam,
+    rainStreaks,
+    glassDrops,
     farMountainRidge,
     midMountainRidge,
     nearMountainRidge,
@@ -484,280 +563,6 @@ export function buildTransparentWindowRoomCanvas(
   return off;
 }
 
-interface AnimeSkyPalette {
-  zenith: RGB;
-  upper: RGB;
-  mid: RGB;
-  horizon: RGB;
-  cloudLight: RGB;
-  cloudShadow: RGB;
-  mountainFar: RGB;
-  mountainMid: RGB;
-  mountainNear: RGB;
-  sunCore: RGB;
-  sunHalo: RGB;
-  ambientRoomTint: RGB;
-  ambientRoomAlpha: number;
-  sunbeamColor: RGB;
-  sunbeamAlpha: number;
-  starVisibility: number;
-  moonVisibility: number;
-  cityLightStrength: number;
-  ledBoost: number; // 0.35 day .. 1.0 night
-}
-
-function computeAnimeSkyPalette(
-  astro: SolarJourneyAstronomicalState,
-  skyIntensity: number
-): AnimeSkyPalette {
-  const alt = astro.solarAltitudeDeg;
-  const isEvening = astro.effectiveHours >= astro.solarNoonHour;
-  const sat = clamp(skyIntensity / 100, 0.5, 1.5);
-
-  // Keyframe palettes crafted for Makoto Shinkai / Japanese anime cinema aesthetics
-  const nightP = {
-    zenith: [4, 7, 18] as RGB,
-    upper: [8, 15, 36] as RGB,
-    mid: [14, 24, 54] as RGB,
-    horizon: [22, 34, 68] as RGB,
-    cloudLight: [42, 58, 96] as RGB,
-    cloudShadow: [10, 16, 34] as RGB,
-    mFar: [14, 22, 46] as RGB,
-    mMid: [10, 16, 34] as RGB,
-    mNear: [7, 11, 24] as RGB,
-    tint: [14, 26, 58] as RGB,
-  };
-
-  const twilightP = isEvening
-    ? {
-        zenith: [16, 22, 58] as RGB,
-        upper: [44, 34, 92] as RGB,
-        mid: [118, 58, 108] as RGB,
-        horizon: [218, 108, 92] as RGB,
-        cloudLight: [232, 134, 122] as RGB,
-        cloudShadow: [46, 36, 78] as RGB,
-        mFar: [48, 38, 82] as RGB,
-        mMid: [30, 26, 60] as RGB,
-        mNear: [18, 18, 42] as RGB,
-        tint: [38, 32, 74] as RGB,
-      }
-    : {
-        // Pre-dawn sunrise purple/pink emergence
-        zenith: [18, 26, 68] as RGB,
-        upper: [64, 48, 106] as RGB,
-        mid: [152, 86, 128] as RGB,
-        horizon: [246, 156, 122] as RGB,
-        cloudLight: [255, 184, 156] as RGB,
-        cloudShadow: [66, 50, 96] as RGB,
-        mFar: [64, 52, 98] as RGB,
-        mMid: [42, 36, 74] as RGB,
-        mNear: [24, 24, 52] as RGB,
-        tint: [62, 46, 78] as RGB,
-      };
-
-  const goldenP = isEvening
-    ? {
-        // Spectacular cinematic orange, pink, crimson & purple anime sunset
-        zenith: [34, 46, 106] as RGB,
-        upper: [112, 64, 132] as RGB,
-        mid: [232, 106, 112] as RGB,
-        horizon: [255, 178, 86] as RGB,
-        cloudLight: [255, 206, 136] as RGB,
-        cloudShadow: [106, 56, 102] as RGB,
-        mFar: [74, 56, 104] as RGB,
-        mMid: [48, 38, 78] as RGB,
-        mNear: [28, 24, 52] as RGB,
-        tint: [245, 128, 66] as RGB,
-      }
-    : {
-        // Warm golden-rose sunrise
-        zenith: [46, 78, 146] as RGB,
-        upper: [122, 106, 166] as RGB,
-        mid: [242, 156, 144] as RGB,
-        horizon: [255, 214, 132] as RGB,
-        cloudLight: [255, 232, 182] as RGB,
-        cloudShadow: [124, 92, 136] as RGB,
-        mFar: [88, 78, 124] as RGB,
-        mMid: [58, 56, 94] as RGB,
-        mNear: [34, 38, 66] as RGB,
-        tint: [255, 178, 106] as RGB,
-      };
-
-  const morningAfternoonP = isEvening
-    ? {
-        // Warm afternoon approaching golden hour
-        zenith: [38, 102, 198] as RGB,
-        upper: [76, 146, 226] as RGB,
-        mid: [148, 192, 238] as RGB,
-        horizon: [244, 218, 184] as RGB,
-        cloudLight: [255, 246, 228] as RGB,
-        cloudShadow: [148, 168, 202] as RGB,
-        mFar: [108, 132, 174] as RGB,
-        mMid: [74, 96, 138] as RGB,
-        mNear: [48, 66, 102] as RGB,
-        tint: [255, 210, 152] as RGB,
-      }
-    : {
-        // Crisp luminous morning blue
-        zenith: [28, 106, 212] as RGB,
-        upper: [64, 152, 238] as RGB,
-        mid: [134, 202, 250] as RGB,
-        horizon: [218, 240, 255] as RGB,
-        cloudLight: [255, 255, 255] as RGB,
-        cloudShadow: [152, 186, 224] as RGB,
-        mFar: [112, 146, 192] as RGB,
-        mMid: [76, 110, 156] as RGB,
-        mNear: [48, 74, 116] as RGB,
-        tint: [195, 226, 255] as RGB,
-      };
-
-  const middayP = {
-    zenith: [20, 96, 214] as RGB,
-    upper: [56, 148, 242] as RGB,
-    mid: [122, 198, 252] as RGB,
-    horizon: [212, 238, 255] as RGB,
-    cloudLight: [255, 255, 255] as RGB,
-    cloudShadow: [158, 192, 228] as RGB,
-    mFar: [118, 154, 202] as RGB,
-    mMid: [82, 118, 168] as RGB,
-    mNear: [54, 82, 124] as RGB,
-    tint: [220, 238, 255] as RGB,
-  };
-
-  let zenith: RGB;
-  let upper: RGB;
-  let mid: RGB;
-  let horizon: RGB;
-  let cloudLight: RGB;
-  let cloudShadow: RGB;
-  let mFar: RGB;
-  let mMid: RGB;
-  let mNear: RGB;
-  let ambientTint: RGB;
-
-  if (alt <= -14) {
-    zenith = nightP.zenith;
-    upper = nightP.upper;
-    mid = nightP.mid;
-    horizon = nightP.horizon;
-    cloudLight = nightP.cloudLight;
-    cloudShadow = nightP.cloudShadow;
-    mFar = nightP.mFar;
-    mMid = nightP.mMid;
-    mNear = nightP.mNear;
-    ambientTint = nightP.tint;
-  } else if (alt <= -3) {
-    const t = smoothstep(-14, -3, alt);
-    zenith = lerpRGB(nightP.zenith, twilightP.zenith, t);
-    upper = lerpRGB(nightP.upper, twilightP.upper, t);
-    mid = lerpRGB(nightP.mid, twilightP.mid, t);
-    horizon = lerpRGB(nightP.horizon, twilightP.horizon, t);
-    cloudLight = lerpRGB(nightP.cloudLight, twilightP.cloudLight, t);
-    cloudShadow = lerpRGB(nightP.cloudShadow, twilightP.cloudShadow, t);
-    mFar = lerpRGB(nightP.mFar, twilightP.mFar, t);
-    mMid = lerpRGB(nightP.mMid, twilightP.mMid, t);
-    mNear = lerpRGB(nightP.mNear, twilightP.mNear, t);
-    ambientTint = lerpRGB(nightP.tint, twilightP.tint, t);
-  } else if (alt <= 6) {
-    const t = smoothstep(-3, 6, alt);
-    zenith = lerpRGB(twilightP.zenith, goldenP.zenith, t);
-    upper = lerpRGB(twilightP.upper, goldenP.upper, t);
-    mid = lerpRGB(twilightP.mid, goldenP.mid, t);
-    horizon = lerpRGB(twilightP.horizon, goldenP.horizon, t);
-    cloudLight = lerpRGB(twilightP.cloudLight, goldenP.cloudLight, t);
-    cloudShadow = lerpRGB(twilightP.cloudShadow, goldenP.cloudShadow, t);
-    mFar = lerpRGB(twilightP.mFar, goldenP.mFar, t);
-    mMid = lerpRGB(twilightP.mMid, goldenP.mMid, t);
-    mNear = lerpRGB(twilightP.mNear, goldenP.mNear, t);
-    ambientTint = lerpRGB(twilightP.tint, goldenP.tint, t);
-  } else if (alt <= 24) {
-    const t = smoothstep(6, 24, alt);
-    zenith = lerpRGB(goldenP.zenith, morningAfternoonP.zenith, t);
-    upper = lerpRGB(goldenP.upper, morningAfternoonP.upper, t);
-    mid = lerpRGB(goldenP.mid, morningAfternoonP.mid, t);
-    horizon = lerpRGB(goldenP.horizon, morningAfternoonP.horizon, t);
-    cloudLight = lerpRGB(goldenP.cloudLight, morningAfternoonP.cloudLight, t);
-    cloudShadow = lerpRGB(goldenP.cloudShadow, morningAfternoonP.cloudShadow, t);
-    mFar = lerpRGB(goldenP.mFar, morningAfternoonP.mFar, t);
-    mMid = lerpRGB(goldenP.mMid, morningAfternoonP.mMid, t);
-    mNear = lerpRGB(goldenP.mNear, morningAfternoonP.mNear, t);
-    ambientTint = lerpRGB(goldenP.tint, morningAfternoonP.tint, t);
-  } else {
-    const t = smoothstep(24, 52, alt);
-    zenith = lerpRGB(morningAfternoonP.zenith, middayP.zenith, t);
-    upper = lerpRGB(morningAfternoonP.upper, middayP.upper, t);
-    mid = lerpRGB(morningAfternoonP.mid, middayP.mid, t);
-    horizon = lerpRGB(morningAfternoonP.horizon, middayP.horizon, t);
-    cloudLight = lerpRGB(morningAfternoonP.cloudLight, middayP.cloudLight, t);
-    cloudShadow = lerpRGB(morningAfternoonP.cloudShadow, middayP.cloudShadow, t);
-    mFar = lerpRGB(morningAfternoonP.mFar, middayP.mFar, t);
-    mMid = lerpRGB(morningAfternoonP.mMid, middayP.mMid, t);
-    mNear = lerpRGB(morningAfternoonP.mNear, middayP.mNear, t);
-    ambientTint = lerpRGB(morningAfternoonP.tint, middayP.tint, t);
-  }
-
-  const starVisibility = 1 - smoothstep(-10, -0.5, alt);
-  const moonVisibility = 1 - smoothstep(-6, 4, alt);
-  const cityLightStrength = 1 - smoothstep(-7, 2.5, alt);
-  const ledBoost = lerp(1.0, 0.28, smoothstep(-5, 16, alt));
-
-  // Sun core & halo color shift naturally with elevation
-  const highSunFactor = smoothstep(0, 26, alt);
-  const sunCore = lerpRGB([255, 224, 152], [255, 253, 244], highSunFactor);
-  const sunHalo = lerpRGB(
-    isEvening ? [255, 108, 62] : [255, 156, 86],
-    [255, 240, 198],
-    highSunFactor
-  );
-
-  // Golden hour sunbeams are richest when sun is between -1° and +22°
-  const goldenBeamStrength =
-    smoothstep(-2, 3, alt) * (1 - smoothstep(14, 38, alt) * 0.65);
-  const moonBeamStrength = (1 - smoothstep(-4, 2, alt)) * 0.42;
-
-  const sunbeamColor =
-    alt > -2
-      ? lerpRGB(
-          isEvening ? [255, 146, 78] : [255, 196, 126],
-          [255, 248, 226],
-          highSunFactor
-        )
-      : ([152, 186, 245] as RGB);
-
-  const sunbeamAlpha = Math.max(goldenBeamStrength * 0.26, moonBeamStrength * 0.16);
-
-  // Room ambient illumination alpha (kept gentle so the student's natural dark-brown skin tone stays rich and authentic!)
-  const nightDarkness = 1 - smoothstep(-11, 8, alt);
-  const goldenWarmth = smoothstep(-3, 5, alt) * (1 - smoothstep(12, 26, alt));
-  const ambientRoomAlpha = clamp(
-    nightDarkness * 0.46 + goldenWarmth * 0.16,
-    0.02,
-    0.50
-  );
-
-  return {
-    zenith: boostSaturation(zenith, sat),
-    upper: boostSaturation(upper, sat),
-    mid: boostSaturation(mid, sat),
-    horizon: boostSaturation(horizon, sat),
-    cloudLight: boostSaturation(cloudLight, sat),
-    cloudShadow: boostSaturation(cloudShadow, sat),
-    mountainFar: mFar,
-    mountainMid: mMid,
-    mountainNear: mNear,
-    sunCore,
-    sunHalo,
-    ambientRoomTint: ambientTint,
-    ambientRoomAlpha,
-    sunbeamColor,
-    sunbeamAlpha,
-    starVisibility,
-    moonVisibility,
-    cityLightStrength,
-    ledBoost,
-  };
-}
-
 /**
  * Computes object-cover draw rectangle for the 1376x768 anime study room on any viewport.
  */
@@ -779,14 +584,746 @@ function computeCoverRect(
   return { dx: (viewportW - dw) * 0.5, dy: 0, dw, dh };
 }
 
+export interface ISTLiveClockState extends ISTClockSnapshot {
+  dateLabel: string;
+}
+
+/**
+ * Computes exact, real-time India Standard Time (Asia/Kolkata) using Date & Intl.DateTimeFormat.
+ * Never freezes, never drifts, and works identically across every OS timezone.
+ */
+export function getCurrentISTClockState(nowEpochMs?: number): ISTLiveClockState {
+  const date = typeof nowEpochMs === 'number' ? new Date(nowEpochMs) : new Date();
+  const snap = getISTClockSnapshot(date);
+  return {
+    ...snap,
+    dateLabel: `${snap.fullDateLabel} · IST`,
+  };
+}
+
+// Reusable offscreen scratch canvas for stamping the boy's foreground head & hair over the live clock
+// with exact lighting match so the boy always appears in front of the clock with true 3D depth.
+let boyForegroundScratchCanvas: HTMLCanvasElement | null = null;
+
+function stampForegroundBoyOverClock(
+  ctx: CanvasRenderingContext2D,
+  roomLayer: HTMLCanvasElement | HTMLImageElement,
+  cover: { dx: number; dy: number; dw: number; dh: number },
+  imgW: number,
+  imgH: number,
+  roomMultiplyColor: RGB | null
+): void {
+  // Normalized box enclosing the boy's head, hair spikes, sunglasses, and upper shoulders inside the window
+  // (Strictly between the two vertical window mullions 0.374 and 0.620 above ny=0.618!)
+  const nx0 = 0.448;
+  const ny0 = 0.464;
+  const nx1 = 0.610;
+  const ny1 = 0.626;
+
+  const sx = Math.floor(nx0 * imgW);
+  const sy = Math.floor(ny0 * imgH);
+  const sw = Math.max(1, Math.ceil((nx1 - nx0) * imgW));
+  const sh = Math.max(1, Math.ceil((ny1 - ny0) * imgH));
+
+  const dx = cover.dx + (sx / imgW) * cover.dw;
+  const dy = cover.dy + (sy / imgH) * cover.dh;
+  const dw = (sw / imgW) * cover.dw;
+  const dh = (sh / imgH) * cover.dh;
+
+  if (dw <= 1 || dh <= 1) return;
+
+  if (!roomMultiplyColor) {
+    ctx.drawImage(roomLayer, sx, sy, sw, sh, dx, dy, dw, dh);
+    return;
+  }
+
+  if (!boyForegroundScratchCanvas) {
+    boyForegroundScratchCanvas = document.createElement('canvas');
+  }
+  const targetW = Math.max(1, Math.min(512, Math.ceil(dw * 1.25)));
+  const targetH = Math.max(1, Math.min(512, Math.ceil(dh * 1.25)));
+  if (
+    boyForegroundScratchCanvas.width !== targetW ||
+    boyForegroundScratchCanvas.height !== targetH
+  ) {
+    boyForegroundScratchCanvas.width = targetW;
+    boyForegroundScratchCanvas.height = targetH;
+  }
+
+  const bCtx = boyForegroundScratchCanvas.getContext('2d');
+  if (!bCtx) {
+    ctx.drawImage(roomLayer, sx, sy, sw, sh, dx, dy, dw, dh);
+    return;
+  }
+
+  bCtx.clearRect(0, 0, targetW, targetH);
+  bCtx.globalCompositeOperation = 'source-over';
+  bCtx.drawImage(roomLayer, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
+  // Apply the exact same room ambient multiply tint as Layer 3A
+  bCtx.globalCompositeOperation = 'multiply';
+  bCtx.fillStyle = rgbStr(roomMultiplyColor);
+  bCtx.fillRect(0, 0, targetW, targetH);
+
+  // Restore exact pixel-accurate hair-strand alpha mask from roomLayer
+  bCtx.globalCompositeOperation = 'destination-in';
+  bCtx.drawImage(roomLayer, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
+  ctx.drawImage(boyForegroundScratchCanvas, 0, 0, targetW, targetH, dx, dy, dw, dh);
+}
+
+/**
+ * Computes the live pixel bounding box of the wallpaper IST clock in viewport coordinates.
+ * Default placement anchors behind the anime boy; custom placement allows moving anywhere on screen.
+ */
+export function computeStudyClockScreenRect(
+  viewportW: number,
+  viewportH: number,
+  settings: Pick<
+    AnimeStudyRoomSettings,
+    'clockUseCustomPos' | 'clockPosX' | 'clockPosY' | 'clockScale'
+  >,
+  imgW = 1376,
+  imgH = 768
+): ClockScreenRect {
+  const cover = computeCoverRect(viewportW, viewportH, imgW, imgH);
+  const scale = clamp(settings.clockScale ?? 1.0, 0.35, 2.2);
+  const baseFontSize = Math.max(26, Math.min(132, cover.dh * 0.132));
+  const clockFontSize = clamp(baseFontSize * scale, 18, Math.min(280, viewportW * 0.24));
+
+  const digitSlotW = clockFontSize * 0.63;
+  const colonSlotW = clockFontSize * 0.34;
+  const totalClockW = digitSlotW * 6 + colonSlotW * 2;
+  const padX = Math.max(14, clockFontSize * 0.22);
+  const padTop = Math.max(10, clockFontSize * 0.18);
+  const padBottom = Math.max(22, clockFontSize * 0.46);
+
+  const panelW = totalClockW + padX * 2;
+  const panelH = clockFontSize + padTop + padBottom;
+
+  const cx = settings.clockUseCustomPos
+    ? clamp(settings.clockPosX, 0.06, 0.94) * viewportW
+    : cover.dx + 0.502 * cover.dw;
+  const cy = settings.clockUseCustomPos
+    ? clamp(settings.clockPosY, 0.07, 0.91) * viewportH
+    : cover.dy + 0.398 * cover.dh;
+
+  return {
+    cx,
+    cy,
+    x: cx - panelW * 0.5,
+    y: cy - clockFontSize * 0.5 - padTop,
+    width: panelW,
+    height: panelH,
+  };
+}
+
+/**
+ * Draws the transparent India Standard Time (Asia/Kolkata) Live Digital Clock
+ * directly integrated into the panoramic sky behind the anime boy.
+ * Borderless and box-free so clouds, sunlight, rain, and stars stay completely visible,
+ * with 4 typographic styles, smooth per-second digit transitions, and full drag/resize support.
+ */
+function drawOversizedWindowISTClock(
+  ctx: CanvasRenderingContext2D,
+  viewportW: number,
+  viewportH: number,
+  cover: { dx: number; dy: number; dw: number; dh: number },
+  atmosphere: StudyRoomAtmosphereState,
+  settings: AnimeStudyRoomSettings,
+  reducedMotion: boolean
+): ClockScreenRect {
+  const { dw, dh } = cover;
+  const ist = getISTClockSnapshot();
+  const px = Math.max(0.55, dw / 1376);
+  const scale = clamp(settings.clockScale ?? 1.0, 0.35, 2.2);
+  const masterOpacity = clamp((settings.clockOpacity ?? 78) / 100, 0.15, 1.0);
+  const clockStyle = settings.clockStyle || 'glass-modern';
+
+  const rect = computeStudyClockScreenRect(viewportW, viewportH, settings);
+  const centerX = rect.cx;
+  const clockCenterY = rect.cy;
+
+  const baseFontSize = Math.max(26, Math.min(132, dh * 0.132));
+  const clockFontSize = clamp(baseFontSize * scale, 18, Math.min(280, viewportW * 0.24));
+  const dateLineY = clockCenterY + clockFontSize * 0.72;
+
+  const { themeId } = atmosphere;
+  const primaryGlowCol = atmosphere.themeDef.cssVars.clockGlowColor;
+  const textTint = atmosphere.themeDef.cssVars.clockTextColor;
+  const isBrightSky =
+    (themeId === 'daytime' || themeId === 'early-morning') &&
+    atmosphere.activeWeatherMode !== 'rainy' &&
+    atmosphere.activeWeatherMode !== 'storm';
+  const isNightOrDusk = themeId === 'night' || themeId === 'dusk';
+
+  const msFrac = ist.milliseconds / 1000;
+  const transitionDuration = 0.24;
+  const slideT =
+    reducedMotion
+      ? 1.0
+      : msFrac < transitionDuration
+      ? smoothstep(0, transitionDuration, msFrac)
+      : 1.0;
+
+  ctx.save();
+  ctx.globalAlpha = masterOpacity;
+
+  // 1. Fully Transparent Background (zero opaque box — only a feather-soft ambient contrast breath on bright skies)
+  if (isBrightSky && masterOpacity > 0.25) {
+    const auraGrad = ctx.createRadialGradient(
+      centerX,
+      clockCenterY + clockFontSize * 0.12,
+      rect.height * 0.08,
+      centerX,
+      clockCenterY + clockFontSize * 0.12,
+      rect.width * 0.56
+    );
+    auraGrad.addColorStop(0, 'rgba(6, 14, 30, 0.14)');
+    auraGrad.addColorStop(0.6, 'rgba(8, 16, 34, 0.05)');
+    auraGrad.addColorStop(1, 'rgba(8, 16, 34, 0)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.ellipse(
+      centerX,
+      clockCenterY + clockFontSize * 0.12,
+      rect.width * 0.56,
+      rect.height * 0.58,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.fill();
+  }
+
+  // 2. Animated Live Digital Clock ("HH:MM:SS") tailored to selected Clock Style
+  const fontSpec =
+    clockStyle === 'minimal-editorial'
+      ? `300 ${clockFontSize.toFixed(1)}px "Plus Jakarta Sans", "Inter", system-ui, sans-serif`
+      : clockStyle === 'classic-mono'
+      ? `700 ${clockFontSize.toFixed(1)}px "JetBrains Mono", ui-monospace, monospace`
+      : `800 ${clockFontSize.toFixed(1)}px "JetBrains Mono", "Inter", system-ui, monospace`;
+
+  ctx.font = fontSpec;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const currChars = [
+    ist.hhStr[0],
+    ist.hhStr[1],
+    ':',
+    ist.mmStr[0],
+    ist.mmStr[1],
+    ':',
+    ist.ssStr[0],
+    ist.ssStr[1],
+  ];
+  const prevChars = [
+    ist.prevHhStr[0],
+    ist.prevHhStr[1],
+    ':',
+    ist.prevMmStr[0],
+    ist.prevMmStr[1],
+    ':',
+    ist.prevSsStr[0],
+    ist.prevSsStr[1],
+  ];
+
+  const digitSlotW = clockFontSize * 0.63;
+  const colonSlotW = clockFontSize * 0.34;
+  const slotWidths = currChars.map(ch => (ch === ':' ? colonSlotW : digitSlotW));
+  const totalClockW = slotWidths.reduce((acc, w) => acc + w, 0);
+
+  // Adaptive gradient ensuring crisp readability in every lighting condition & weather
+  const numGrad = ctx.createLinearGradient(
+    centerX,
+    clockCenterY - clockFontSize * 0.54,
+    centerX,
+    clockCenterY + clockFontSize * 0.54
+  );
+  if (clockStyle === 'neon-glow') {
+    numGrad.addColorStop(0, '#ffffff');
+    numGrad.addColorStop(0.5, isNightOrDusk ? '#bae6fd' : '#fef08a');
+    numGrad.addColorStop(1, isNightOrDusk ? '#38bdf8' : '#fb923c');
+  } else if (themeId === 'early-morning') {
+    numGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+    numGrad.addColorStop(0.55, 'rgba(255, 248, 232, 0.92)');
+    numGrad.addColorStop(1, 'rgba(254, 215, 146, 0.88)');
+  } else if (themeId === 'evening') {
+    numGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+    numGrad.addColorStop(0.55, 'rgba(255, 241, 224, 0.92)');
+    numGrad.addColorStop(1, 'rgba(253, 186, 134, 0.88)');
+  } else if (themeId === 'dusk') {
+    numGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    numGrad.addColorStop(0.55, 'rgba(245, 236, 255, 0.90)');
+    numGrad.addColorStop(1, 'rgba(216, 180, 254, 0.86)');
+  } else if (themeId === 'night') {
+    numGrad.addColorStop(0, 'rgba(248, 252, 255, 0.96)');
+    numGrad.addColorStop(0.55, 'rgba(224, 242, 254, 0.90)');
+    numGrad.addColorStop(1, 'rgba(147, 197, 253, 0.85)');
+  } else {
+    numGrad.addColorStop(0, 'rgba(255, 255, 255, 0.97)');
+    numGrad.addColorStop(0.55, 'rgba(240, 249, 255, 0.92)');
+    numGrad.addColorStop(1, 'rgba(186, 230, 253, 0.88)');
+  }
+
+  const drawSingleClockChar = (
+    ch: string,
+    x: number,
+    y: number,
+    alpha: number,
+    extraGlow = 0,
+    isSecondsSlot = false
+  ) => {
+    if (alpha <= 0.01) return;
+    ctx.save();
+    ctx.globalAlpha = clamp(alpha * masterOpacity, 0, 1);
+
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = isBrightSky ? 'rgba(6, 14, 30, 0.50)' : 'rgba(4, 10, 24, 0.44)';
+    ctx.lineWidth = Math.max(1.5, (clockStyle === 'minimal-editorial' ? 2.0 : 3.2) * px * scale);
+    ctx.strokeText(ch, x, y);
+
+    const glowBase =
+      clockStyle === 'neon-glow'
+        ? 30
+        : clockStyle === 'minimal-editorial'
+        ? 12
+        : isNightOrDusk
+        ? 24
+        : 17;
+    ctx.shadowColor = primaryGlowCol;
+    ctx.shadowBlur = (glowBase + extraGlow * 14) * px;
+    ctx.fillStyle = isSecondsSlot && clockStyle === 'classic-mono' ? textTint : numGrad;
+    ctx.fillText(ch, x, y);
+
+    ctx.shadowBlur = 6 * px;
+    ctx.fillText(ch, x, y);
+    ctx.restore();
+  };
+
+  let cursorX = centerX - totalClockW * 0.5;
+  for (let i = 0; i < currChars.length; i++) {
+    const slotW = slotWidths[i];
+    const charX = cursorX + slotW * 0.5;
+    const ch = currChars[i];
+    const prevCh = prevChars[i];
+    const isSecondsSlot = i >= 6;
+
+    if (ch === ':') {
+      const colonPulse = reducedMotion ? 0.84 : 0.52 + 0.48 * Math.sin(msFrac * Math.PI * 2);
+      drawSingleClockChar(':', charX, clockCenterY - clockFontSize * 0.04, colonPulse, 0.25, false);
+    } else if (ch !== prevCh && slideT < 0.999) {
+      const slideDist = clockFontSize * 0.30;
+      const outY = clockCenterY - slideT * slideDist;
+      const inY = clockCenterY + (1 - slideT) * slideDist;
+      drawSingleClockChar(prevCh, charX, outY, 1 - slideT, 0, isSecondsSlot);
+      drawSingleClockChar(ch, charX, inY, slideT, 1 - slideT, isSecondsSlot);
+    } else {
+      drawSingleClockChar(ch, charX, clockCenterY, 1, 0, isSecondsSlot);
+    }
+
+    cursorX += slotW;
+  }
+
+  // 3. Animated Second Progress Hairline + Full Weekday, Date & IST directly beneath
+  const deckW = totalClockW * 0.88;
+  const trackY = clockCenterY + clockFontSize * 0.50;
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+  ctx.lineWidth = 1.4 * px;
+  ctx.beginPath();
+  ctx.moveTo(centerX - deckW * 0.5, trackY);
+  ctx.lineTo(centerX + deckW * 0.5, trackY);
+  ctx.stroke();
+
+  const secProgress = (ist.seconds + (reducedMotion ? 0 : msFrac)) / 60;
+  const activeBarW = deckW * clamp(secProgress, 0.015, 1);
+  ctx.save();
+  ctx.shadowColor = primaryGlowCol;
+  ctx.shadowBlur = 9 * px;
+  ctx.strokeStyle = primaryGlowCol;
+  ctx.lineWidth = 2.0 * px;
+  ctx.beginPath();
+  ctx.moveTo(centerX - deckW * 0.5, trackY);
+  ctx.lineTo(centerX - deckW * 0.5 + activeBarW, trackY);
+  ctx.stroke();
+  ctx.restore();
+
+  const dateFontSize = Math.max(9.5, Math.min(22, clockFontSize * 0.165));
+  ctx.font = `600 ${dateFontSize.toFixed(1)}px "Plus Jakarta Sans", "Inter", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const dateDisplay = `${ist.fullDateLabel.toUpperCase()}  ·  IST`;
+
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(5, 11, 24, 0.52)';
+  ctx.lineWidth = Math.max(1.3, 2.4 * px);
+  ctx.strokeText(dateDisplay, centerX, dateLineY);
+
+  ctx.shadowColor = primaryGlowCol;
+  ctx.shadowBlur = 9 * px;
+  ctx.fillStyle = textTint;
+  ctx.globalAlpha = 0.94 * masterOpacity;
+  ctx.fillText(dateDisplay, centerX, dateLineY);
+  ctx.restore();
+
+  ctx.restore();
+  return rect;
+}
+
+/**
+ * Draws a sleek minimalist matte-black & brushed-brass architect study desk lamp
+ * resting naturally on the open wooden desk edge between the pencil cup and boy's workspace.
+ * Unobtrusive by day; becomes the glowing centerpiece fixture at Dusk and Night.
+ */
+function drawNighttimeDeskLampHardware(
+  ctx: CanvasRenderingContext2D,
+  cover: { dx: number; dy: number; dw: number; dh: number },
+  deskLampStrength: number
+): void {
+  const { dx, dy, dw, dh } = cover;
+  const px = Math.max(0.55, dw / 1376);
+
+  // Anchored cleanly on the clear desk surface behind the open notebook & right of the laptop
+  const baseX = dx + 0.406 * dw;
+  const baseY = dy + 0.794 * dh;
+  const jointX = dx + 0.398 * dw;
+  const jointY = dy + 0.728 * dh;
+  const headX = dx + 0.432 * dw;
+  const headY = dy + 0.706 * dh;
+
+  ctx.save();
+
+  // Grounded desk contact shadow under lamp base
+  ctx.fillStyle = 'rgba(4, 6, 12, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(baseX + 2 * px, baseY + 3 * px, 20 * px, 6.5 * px, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Heavy anodized circular base
+  const baseGrad = ctx.createLinearGradient(baseX - 18 * px, baseY, baseX + 18 * px, baseY);
+  baseGrad.addColorStop(0, '#181c24');
+  baseGrad.addColorStop(0.5, '#343b4a');
+  baseGrad.addColorStop(1, '#12151c');
+  ctx.fillStyle = baseGrad;
+  ctx.beginPath();
+  ctx.ellipse(baseX, baseY, 17 * px, 5.2 * px, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(212, 178, 124, 0.32)';
+  ctx.lineWidth = 0.9 * px;
+  ctx.stroke();
+
+  // Articulated slender architect stem (lower + upper arm)
+  ctx.strokeStyle = '#1f242f';
+  ctx.lineWidth = 3.2 * px;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(baseX, baseY - 2 * px);
+  ctx.lineTo(jointX, jointY);
+  ctx.lineTo(headX, headY);
+  ctx.stroke();
+
+  // Brushed brass elbow accent joint
+  ctx.fillStyle = '#c8a468';
+  ctx.beginPath();
+  ctx.arc(jointX, jointY, 2.7 * px, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Conical matte-black & warm brass-lined lamp shade tilted toward the notebook, boy & laptop
+  ctx.save();
+  ctx.translate(headX, headY);
+  ctx.rotate(0.46);
+
+  // Outer hood
+  const hoodGrad = ctx.createLinearGradient(-12 * px, -6 * px, 14 * px, 10 * px);
+  hoodGrad.addColorStop(0, '#2a303d');
+  hoodGrad.addColorStop(0.55, '#171b24');
+  hoodGrad.addColorStop(1, '#0e1118');
+  ctx.fillStyle = hoodGrad;
+  ctx.beginPath();
+  ctx.moveTo(-6 * px, -4 * px);
+  ctx.lineTo(6 * px, -4 * px);
+  ctx.lineTo(15 * px, 11 * px);
+  ctx.lineTo(-15 * px, 11 * px);
+  ctx.closePath();
+  ctx.fill();
+
+  // Warm illuminated inner shade rim when desk lamp is switched on (Dusk / Night)
+  const bulbGlow = clamp(deskLampStrength, 0, 1);
+  ctx.fillStyle =
+    bulbGlow > 0.05
+      ? `rgba(255, 224, 152, ${(0.25 + bulbGlow * 0.75).toFixed(3)})`
+      : 'rgba(180, 162, 130, 0.30)';
+  ctx.beginPath();
+  ctx.ellipse(0, 11 * px, 14.5 * px, 3.6 * px, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+  ctx.restore();
+}
+
+/**
+ * Renders the warm tungsten study desk lamp as the PRIMARY light source during Dusk & Night:
+ * casts a rich volumetric light cone and warm golden bounce illumination onto the anime boy,
+ * open study notebook, desk books, and photorealistic laptop.
+ */
+function drawNighttimeDeskLampPrimaryLight(
+  ctx: CanvasRenderingContext2D,
+  cover: { dx: number; dy: number; dw: number; dh: number },
+  deskLampStrength: number,
+  elapsedSec: number,
+  lightingFactor: number,
+  reducedMotion: boolean
+): void {
+  const lampPower = clamp(deskLampStrength, 0, 1) * clamp(0.4 + lightingFactor * 0.6, 0.4, 1);
+  if (lampPower <= 0.02) return;
+
+  const { dx, dy, dw, dh } = cover;
+  const px = Math.max(0.55, dw / 1376);
+  const headX = dx + 0.436 * dw;
+  const headY = dy + 0.718 * dh;
+
+  // Imperceptible organic filament warmth breathing (completely steady when reducedMotion is enabled)
+  const filamentPulse = reducedMotion ? 1.0 : 0.97 + 0.03 * Math.sin(elapsedSec * 1.45);
+  const p = lampPower * filamentPulse;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+
+  // 1. Incandescent bulb hotspot right under the shade
+  const bulbGrad = ctx.createRadialGradient(headX, headY, 0, headX, headY, 34 * px);
+  bulbGrad.addColorStop(0, `rgba(255, 246, 214, ${(0.88 * p).toFixed(3)})`);
+  bulbGrad.addColorStop(0.35, `rgba(255, 198, 108, ${(0.48 * p).toFixed(3)})`);
+  bulbGrad.addColorStop(1, 'rgba(255, 168, 72, 0)');
+  ctx.fillStyle = bulbGrad;
+  ctx.beginPath();
+  ctx.arc(headX, headY, 34 * px, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 2. Volumetric downward tungsten light cone onto the desk, notebook, laptop & boy's hands
+  const coneGrad = ctx.createLinearGradient(headX, headY, dx + 0.48 * dw, dy + 0.98 * dh);
+  coneGrad.addColorStop(0, `rgba(255, 224, 152, ${(0.44 * p).toFixed(3)})`);
+  coneGrad.addColorStop(0.42, `rgba(255, 186, 98, ${(0.24 * p).toFixed(3)})`);
+  coneGrad.addColorStop(0.82, `rgba(255, 156, 72, ${(0.10 * p).toFixed(3)})`);
+  coneGrad.addColorStop(1, 'rgba(255, 148, 64, 0)');
+  ctx.fillStyle = coneGrad;
+  ctx.beginPath();
+  ctx.moveTo(headX - 10 * px, headY);
+  ctx.lineTo(headX + 14 * px, headY + 3 * px);
+  ctx.lineTo(dx + 0.67 * dw, dy + 0.99 * dh);
+  ctx.lineTo(dx + 0.24 * dw, dy + 0.99 * dh);
+  ctx.closePath();
+  ctx.fill();
+
+  // 3. Broad warm pool illuminating the open notebook, wooden desk surface, and photorealistic laptop
+  const deskPoolX = dx + 0.465 * dw;
+  const deskPoolY = dy + 0.875 * dh;
+  const deskPoolR = dw * 0.27;
+  const deskGrad = ctx.createRadialGradient(deskPoolX, deskPoolY, deskPoolR * 0.08, deskPoolX, deskPoolY, deskPoolR);
+  deskGrad.addColorStop(0, `rgba(255, 206, 128, ${(0.34 * p).toFixed(3)})`);
+  deskGrad.addColorStop(0.48, `rgba(255, 174, 88, ${(0.18 * p).toFixed(3)})`);
+  deskGrad.addColorStop(1, 'rgba(255, 148, 64, 0)');
+  ctx.fillStyle = deskGrad;
+  ctx.beginPath();
+  ctx.ellipse(deskPoolX, deskPoolY, deskPoolR * 1.15, deskPoolR * 0.52, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 4. Warm cinematic key-light bounce on the boy's hoodie, shoulders, books & cheek
+  const boyBounceX = dx + 0.518 * dw;
+  const boyBounceY = dy + 0.69 * dh;
+  const boyBounceR = dw * 0.175;
+  const boyGrad = ctx.createRadialGradient(boyBounceX, boyBounceY, boyBounceR * 0.06, boyBounceX, boyBounceY, boyBounceR);
+  boyGrad.addColorStop(0, `rgba(255, 198, 122, ${(0.24 * p).toFixed(3)})`);
+  boyGrad.addColorStop(0.55, `rgba(255, 164, 86, ${(0.11 * p).toFixed(3)})`);
+  boyGrad.addColorStop(1, 'rgba(255, 148, 64, 0)');
+  ctx.fillStyle = boyGrad;
+  ctx.beginPath();
+  ctx.ellipse(boyBounceX, boyBounceY, boyBounceR * 1.05, boyBounceR * 1.18, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+/**
+ * Enhances the books, plants, wooden desk surface, notebook pages, and directional contact shadows
+ * to create a rich, realistic, peaceful anime study-room environment.
+ */
+function drawEnhancedRoomEnvironmentDetails(
+  ctx: CanvasRenderingContext2D,
+  cover: { dx: number; dy: number; dw: number; dh: number },
+  solarAltDeg: number,
+  dayProgress: number,
+  elapsedSec: number,
+  ledFactor: number
+): void {
+  const { dx, dy, dw, dh } = cover;
+  const px = Math.max(0.55, dw / 1376);
+  const dayFactor = smoothstep(-3, 18, solarAltDeg);
+  const goldenFactor =
+    smoothstep(-3, 5, solarAltDeg) * (1 - smoothstep(14, 28, solarAltDeg));
+  const nightFactor = 1 - smoothstep(-6, 8, solarAltDeg);
+
+  // Subtle horizontal shadow shift based on Sun position across the panoramic window
+  const sunShiftX = (0.5 - clamp(dayProgress, 0.1, 0.9)) * dw * 0.012;
+
+  ctx.save();
+
+  // 1. Directional Contact Shadows under Desk & Shelf Objects (Pencil Cup, Notebook, Plant Pot, Coffee Mug, Books)
+  const contactShadows = [
+    { nx: 0.148, ny: 0.808, rx: 0.032, ry: 0.008, alpha: 0.42 }, // Left monstera ceramic pot base
+    { nx: 0.262, ny: 0.810, rx: 0.044, ry: 0.007, alpha: 0.38 }, // Left horizontal book stack
+    { nx: 0.365, ny: 0.816, rx: 0.018, ry: 0.006, alpha: 0.48 }, // Dark pencil holder cup on desk
+    { nx: 0.417, ny: 0.834, rx: 0.034, ry: 0.006, alpha: 0.38 }, // Upper small notepad on desk
+    { nx: 0.468, ny: 0.906, rx: 0.062, ry: 0.010, alpha: 0.46 }, // Open study notebook on desk
+    { nx: 0.743, ny: 0.808, rx: 0.022, ry: 0.007, alpha: 0.45 }, // Warm coffee mug on right shelf
+    { nx: 0.834, ny: 0.812, rx: 0.065, ry: 0.008, alpha: 0.40 }, // Right shelf Algorithms/AI books
+  ];
+
+  for (let i = 0; i < contactShadows.length; i++) {
+    const cs = contactShadows[i];
+    const cx = dx + cs.nx * dw + sunShiftX * 0.45;
+    const cy = dy + cs.ny * dh;
+    const rx = Math.max(3, cs.rx * dw);
+    const ry = Math.max(2, cs.ry * dh);
+    const sGrad = ctx.createRadialGradient(cx, cy, 1, cx, cy, rx);
+    const a = cs.alpha * (0.65 + 0.35 * dayFactor);
+    sGrad.addColorStop(0, `rgba(12, 6, 2, ${a.toFixed(3)})`);
+    sGrad.addColorStop(0.65, `rgba(16, 8, 3, ${(a * 0.45).toFixed(3)})`);
+    sGrad.addColorStop(1, 'rgba(16, 8, 3, 0)');
+    ctx.fillStyle = sGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 2. Polished Oak Study Desk Specular Sky/Sunlight Reflection & Warm Wood Depth
+  const deskCenterX = dx + 0.395 * dw;
+  const deskCenterY = dy + 0.875 * dh;
+  const gentleSunBreathe = 0.86 + 0.14 * Math.sin(elapsedSec * 0.45);
+  const deskSheenGrad = ctx.createRadialGradient(
+    deskCenterX - sunShiftX * 1.6,
+    deskCenterY - dh * 0.03,
+    4,
+    deskCenterX,
+    deskCenterY,
+    dw * 0.19
+  );
+  if (goldenFactor > 0.2) {
+    deskSheenGrad.addColorStop(
+      0,
+      `rgba(255, 196, 112, ${(0.16 * goldenFactor * gentleSunBreathe).toFixed(3)})`
+    );
+  } else if (dayFactor > 0.25) {
+    deskSheenGrad.addColorStop(
+      0,
+      `rgba(224, 242, 254, ${(0.11 * dayFactor * gentleSunBreathe).toFixed(3)})`
+    );
+  } else {
+    deskSheenGrad.addColorStop(
+      0,
+      `rgba(255, 184, 108, ${(0.09 * ledFactor * nightFactor).toFixed(3)})`
+    );
+  }
+  deskSheenGrad.addColorStop(1, 'rgba(255, 200, 140, 0)');
+  ctx.fillStyle = deskSheenGrad;
+  ctx.beginPath();
+  ctx.moveTo(dx + 0.335 * dw, dy + 0.795 * dh);
+  ctx.lineTo(dx + 0.545 * dw, dy + 0.795 * dh);
+  ctx.lineTo(dx + 0.585 * dw, dy + 0.952 * dh);
+  ctx.lineTo(dx + 0.206 * dw, dy + 0.952 * dh);
+  ctx.closePath();
+  ctx.fill();
+
+  // 3. Open Study Notebook Crisp Ruled Lines & Highlighted Study Notes Detail
+  const nbX = dx + 0.462 * dw;
+  const nbY = dy + 0.872 * dh;
+  ctx.strokeStyle = 'rgba(71, 85, 105, 0.24)';
+  ctx.lineWidth = 0.75 * px;
+  for (let row = 0; row < 4; row++) {
+    const ly = nbY - dh * 0.016 + row * dh * 0.0075;
+    ctx.beginPath();
+    ctx.moveTo(nbX - dw * 0.034 + row * dw * 0.002, ly);
+    ctx.lineTo(nbX + dw * 0.028 + row * dw * 0.002, ly - dh * 0.003);
+    ctx.stroke();
+  }
+  // Subtle amber highlighter accent line on study notebook page
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.32)';
+  ctx.lineWidth = 2.0 * px;
+  ctx.beginPath();
+  ctx.moveTo(nbX - dw * 0.028, nbY - dh * 0.008);
+  ctx.lineTo(nbX + dw * 0.008, nbY - dh * 0.010);
+  ctx.stroke();
+
+  // 4. Botanical Plants: Dewy Leaf Sheen & Subtle Breeze Shimmer (Left Monstera & Right Trailing Ivy)
+  const leafHighlights = [
+    { nx: 0.142, ny: 0.492, rx: 0.016, ry: 0.007, angle: -0.4, phase: 0.2 },
+    { nx: 0.178, ny: 0.448, rx: 0.018, ry: 0.008, angle: 0.3, phase: 1.4 },
+    { nx: 0.198, ny: 0.545, rx: 0.015, ry: 0.006, angle: 0.5, phase: 2.6 },
+    { nx: 0.112, ny: 0.558, rx: 0.014, ry: 0.006, angle: -0.6, phase: 3.8 },
+    { nx: 0.916, ny: 0.118, rx: 0.012, ry: 0.005, angle: 0.4, phase: 0.9 },
+    { nx: 0.902, ny: 0.242, rx: 0.011, ry: 0.005, angle: -0.3, phase: 2.1 },
+    { nx: 0.912, ny: 0.365, rx: 0.010, ry: 0.004, angle: 0.2, phase: 3.3 },
+  ];
+
+  const leafSheenBase =
+    goldenFactor > 0.2
+      ? [255, 224, 156]
+      : dayFactor > 0.2
+      ? [206, 250, 224]
+      : [186, 230, 255];
+
+  for (let i = 0; i < leafHighlights.length; i++) {
+    const lf = leafHighlights[i];
+    const breeze = Math.sin(elapsedSec * 1.35 + lf.phase) * dw * 0.0014;
+    const lx = dx + lf.nx * dw + breeze;
+    const ly = dy + lf.ny * dh + breeze * 0.4;
+    const lAlpha =
+      (0.10 + 0.12 * dayFactor + 0.08 * goldenFactor) *
+      (0.75 + 0.25 * Math.sin(elapsedSec * 1.8 + lf.phase));
+    const lGrad = ctx.createRadialGradient(lx, ly, 0.5, lx, ly, lf.rx * dw);
+    lGrad.addColorStop(0, `rgba(${leafSheenBase[0]}, ${leafSheenBase[1]}, ${leafSheenBase[2]}, ${lAlpha.toFixed(3)})`);
+    lGrad.addColorStop(1, `rgba(${leafSheenBase[0]}, ${leafSheenBase[1]}, ${leafSheenBase[2]}, 0)`);
+    ctx.fillStyle = lGrad;
+    ctx.beginPath();
+    ctx.ellipse(lx, ly, lf.rx * dw, lf.ry * dh, lf.angle, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 5. Bookshelf Metallic Spine Foil Accents & Warm Under-Shelf LED Rim Glints
+  const bookFoilAccents = [
+    { x1: 0.835, y1: 0.712, x2: 0.835, y2: 0.785 }, // Algorithms spine foil
+    { x1: 0.854, y1: 0.708, x2: 0.854, y2: 0.785 }, // AI spine foil
+    { x1: 0.871, y1: 0.708, x2: 0.871, y2: 0.785 }, // Programming spine foil
+    { x1: 0.198, y1: 0.715, x2: 0.198, y2: 0.785 }, // Left desk book spine foil
+    { x1: 0.214, y1: 0.710, x2: 0.214, y2: 0.785 }, // Left desk book 2 spine foil
+  ];
+  const foilAlpha = 0.18 + 0.22 * ledFactor + 0.15 * goldenFactor;
+  ctx.strokeStyle = `rgba(253, 224, 71, ${foilAlpha.toFixed(3)})`;
+  ctx.lineWidth = 1.0 * px;
+  for (let i = 0; i < bookFoilAccents.length; i++) {
+    const bf = bookFoilAccents[i];
+    ctx.beginPath();
+    ctx.moveTo(dx + bf.x1 * dw, dy + bf.y1 * dh);
+    ctx.lineTo(dx + bf.x2 * dw, dy + bf.y2 * dh);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 /**
  * Draws the complete living 24-hour anime study room frame:
  * 1. Real-time astronomical sky, sun, moon, twinkling stars, anime cumulus clouds,
  *    layered mountain silhouettes, and twilight/night valley city lights inside the panoramic window.
- * 2. The 4K Makoto Shinkai anime study room interior with transparent window panes.
- * 3. Dynamic window glass reflections, volumetric sunlight/moonlight rays, drifting dust motes,
- *    skin-tone-safe ambient room illumination, warm adaptive shelf LEDs, rising coffee steam,
- *    and subtle writing-hand highlight motion.
+ * 2. The 4K Makoto Shinkai anime study room interior with transparent window panes,
+ *    photorealistic CNC laptop, executive "BK NITHILESHVAR" nameplate, and enhanced room details.
+ * 3. Self-luminous Live IST Digital Clock & "BK NITHILESHVAR" window branding behind the boy
+ *    (with pixel-accurate boy foreground depth occlusion), volumetric sunlight rays with gentle
+ *    sunlight breathing, warm adaptive shelf LEDs, rising coffee steam, and subtle writing motion.
  */
 export function renderAnimeStudyRoomFrame(
   ctx: CanvasRenderingContext2D,
@@ -800,7 +1337,10 @@ export function renderAnimeStudyRoomFrame(
   dtSec: number,
   isPreview = false,
   segmentedRoom?: SegmentedStudyRoomAssets | null,
-  avatarController?: AutonomousStudyAvatarController | null
+  avatarController?: AutonomousStudyAvatarController | null,
+  reducedMotion = false,
+  isFocusMode = false,
+  liveLaptopState?: StudyLaptopLiveState
 ): void {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 1 || height <= 1) {
     return;
@@ -808,7 +1348,10 @@ export function renderAnimeStudyRoomFrame(
   const safeElapsed = Number.isFinite(elapsedSec) ? elapsedSec : 0;
   const safeDt = Number.isFinite(dtSec) ? clamp(dtSec, 0, 0.1) : 0.016;
   const { astro } = skyState;
-  const pal = computeAnimeSkyPalette(astro, settings.skyIntensity);
+  const pal = skyState.atmosphere;
+  // Automatically calm nonessential animations during Focus Mode, restoring seamlessly afterward
+  const focusMotionScale = isFocusMode ? 0.32 : 1.0;
+  const effAnimSpeed = reducedMotion ? 0 : settings.animationSpeed * focusMotionScale;
 
   const imgW =
     roomLayer instanceof HTMLCanvasElement
@@ -913,10 +1456,11 @@ export function renderAnimeStudyRoomFrame(
     const moonY = wy + lerp(0.68, 0.20, moonArc) * wh;
     const moonR = Math.max(10, Math.min(ww, wh) * 0.044);
 
-    // Soft silver-blue moonlight halo
+    // Soft silver-blue moonlight halo with subtle atmospheric lunar breathing
+    const moonBreath = reducedMotion ? 1.0 : 0.92 + 0.08 * Math.sin(safeElapsed * 0.45);
     const mHalo = ctx.createRadialGradient(moonX, moonY, moonR * 0.5, moonX, moonY, moonR * 6.5);
-    mHalo.addColorStop(0, `rgba(214, 232, 255, ${(pal.moonVisibility * 0.34).toFixed(3)})`);
-    mHalo.addColorStop(0.35, `rgba(148, 184, 240, ${(pal.moonVisibility * 0.14).toFixed(3)})`);
+    mHalo.addColorStop(0, `rgba(214, 232, 255, ${(pal.moonVisibility * 0.34 * moonBreath).toFixed(3)})`);
+    mHalo.addColorStop(0.35, `rgba(148, 184, 240, ${(pal.moonVisibility * 0.14 * moonBreath).toFixed(3)})`);
     mHalo.addColorStop(1, 'rgba(148, 184, 240, 0)');
     ctx.fillStyle = mHalo;
     ctx.beginPath();
@@ -997,22 +1541,23 @@ export function renderAnimeStudyRoomFrame(
     ctx.fill();
   }
 
-  // 1F. Layered Anime Cumulus Clouds with Dynamic Sun-Direction Rim Highlights
-  const cloudSpeedScale = settings.cloudMovement ? settings.animationSpeed : 0;
+  // 1F. Layered Anime Cumulus Clouds with Dynamic Sun-Direction Rim Highlights & Weather Volume
+  const cloudSpeedScale = settings.cloudMovement ? effAnimSpeed : 0;
+  const cloudDensityBoost = clamp(pal.cloudBoost, 0, 1);
   for (let i = 0; i < assets.clouds.length; i++) {
     const c = assets.clouds[i];
     if (cloudSpeedScale > 0) {
-      c.x += c.speed * cloudSpeedScale * dtSec;
+      c.x += c.speed * cloudSpeedScale * safeDt;
       if (c.x > 1.32) c.x = -0.28;
     }
 
     const cx = wx + c.x * ww;
     const cy = wy + c.y * wh;
-    const cw = c.width * ww;
-    const ch = c.height * wh;
+    const cw = c.width * ww * (1 + cloudDensityBoost * 0.35);
+    const ch = c.height * wh * (1 + cloudDensityBoost * 0.28);
     const baseOpacity = c.layer === 0 ? 0.52 : c.layer === 1 ? 0.72 : 0.86;
     const nightFade = lerp(0.32, 1.0, smoothstep(-10, 4, astro.solarAltitudeDeg));
-    const opacity = baseOpacity * nightFade;
+    const opacity = clamp(baseOpacity * nightFade * (1 + cloudDensityBoost * 0.32), 0.12, 0.96);
 
     // Direction from cloud toward Sun for realistic Makoto Shinkai sunlit cloud rim
     const toSunX = clamp((sunWindowX - cx) / Math.max(1, ww), -1, 1);
@@ -1040,6 +1585,26 @@ export function renderAnimeStudyRoomFrame(
       ctx.beginPath();
       ctx.ellipse(px, py, pr * 1.18, pr * 0.72, 0, 0, Math.PI * 2);
       ctx.fill();
+    }
+  }
+
+  // 1F-b. Optional Distant Sheet Lightning behind Storm Clouds (suppressed during Focus Mode & reducedMotion)
+  if (pal.lightningActive && !reducedMotion && !isFocusMode) {
+    const cycle = safeElapsed % 9.5;
+    const flash =
+      (cycle > 7.1 && cycle < 7.22) || (cycle > 7.30 && cycle < 7.42)
+        ? cycle < 7.25
+          ? 0.42
+          : 0.24
+        : 0;
+    if (flash > 0) {
+      const boltX = wx + (0.28 + ((Math.floor(safeElapsed / 9.5) * 37) % 45) / 100) * ww;
+      const boltGrad = ctx.createRadialGradient(boltX, wy + wh * 0.24, 2, boltX, wy + wh * 0.24, ww * 0.48);
+      boltGrad.addColorStop(0, `rgba(224, 242, 255, ${flash.toFixed(3)})`);
+      boltGrad.addColorStop(0.45, `rgba(186, 218, 255, ${(flash * 0.45).toFixed(3)})`);
+      boltGrad.addColorStop(1, 'rgba(186, 218, 255, 0)');
+      ctx.fillStyle = boltGrad;
+      ctx.fillRect(wx, wy, ww, wh);
     }
   }
 
@@ -1144,19 +1709,110 @@ export function renderAnimeStudyRoomFrame(
     ctx.restore();
   }
 
+  // 1J. Lightweight Atmospheric Fog / Mist Veil across Panoramic Valley & Lower Window
+  if (pal.fogIntensity > 0.04) {
+    const fogAlpha = clamp(pal.fogIntensity * 0.58, 0, 0.54);
+    const fogRgb: RGB =
+      pal.themeId === 'night' || pal.themeId === 'dusk'
+        ? [116, 138, 178]
+        : [224, 234, 246];
+    const fogGrad = ctx.createLinearGradient(wx, wy + wh * 0.36, wx, wy + wh);
+    fogGrad.addColorStop(0, rgbStr(fogRgb, 0));
+    fogGrad.addColorStop(0.58, rgbStr(fogRgb, fogAlpha * 0.52));
+    fogGrad.addColorStop(1, rgbStr(fogRgb, fogAlpha));
+    ctx.fillStyle = fogGrad;
+    ctx.fillRect(wx, wy + wh * 0.36, ww, wh * 0.64);
+  }
+
+  // 1K. Realistic Exterior Rain Streaks & Subtle Panoramic Window Glass Droplets
+  if (pal.rainIntensity > 0.04) {
+    const rainStrength = clamp(pal.rainIntensity, 0, 1);
+    const rainStep = isPreview ? 2 : 1;
+    const rainSpeedScale = reducedMotion ? 0 : Math.max(0.35, effAnimSpeed);
+    const slantX = -0.14;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle =
+      pal.themeId === 'night' || pal.themeId === 'dusk'
+        ? `rgba(196, 222, 255, ${(0.28 * rainStrength).toFixed(3)})`
+        : `rgba(226, 240, 255, ${(0.34 * rainStrength).toFixed(3)})`;
+    ctx.lineWidth = isPreview ? 0.9 : 1.15;
+
+    ctx.beginPath();
+    for (let i = 0; i < assets.rainStreaks.length; i += rainStep) {
+      const r = assets.rainStreaks[i];
+      if (rainSpeedScale > 0) {
+        r.y += r.speed * rainSpeedScale * safeDt;
+        r.x += slantX * r.speed * rainSpeedScale * safeDt * 0.4;
+        if (r.y > 1.08) {
+          r.y = -0.08;
+          r.x = (r.x + 1.13) % 1;
+        }
+        if (r.x < -0.05) r.x += 1.05;
+      }
+      const rx = wx + r.x * ww;
+      const ry = wy + r.y * wh;
+      const dyLen = r.len * wh * (0.75 + rainStrength * 0.45);
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx + dyLen * slantX, ry + dyLen);
+    }
+    ctx.stroke();
+
+    // Subtle glass condensation droplets rolling gently down the window panes
+    const dropCount = Math.floor(assets.glassDrops.length * clamp(rainStrength, 0.35, 1));
+    for (let i = 0; i < dropCount; i += rainStep) {
+      const gd = assets.glassDrops[i];
+      if (rainSpeedScale > 0) {
+        gd.y += gd.speed * rainSpeedScale * safeDt * (isFocusMode ? 0.4 : 1);
+        if (gd.y > 1.02) {
+          gd.y = -0.02;
+        }
+      }
+      const gx =
+        wx +
+        gd.x * ww +
+        (reducedMotion ? 0 : Math.sin(safeElapsed * 0.9 + gd.wobblePhase) * 1.4);
+      const gy = wy + gd.y * wh;
+      const gr = gd.r * (isPreview ? 0.75 : 1);
+
+      ctx.fillStyle = `rgba(226, 242, 255, ${(0.36 * rainStrength).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(gx, gy, gr * 0.78, gr * 1.18, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(255, 255, 255, ${(0.55 * rainStrength).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(gx - gr * 0.22, gy - gr * 0.28, Math.max(0.45, gr * 0.32), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   ctx.restore();
 
   // =========================================================================
-  // LAYER 2: 4K ANIME STUDY ROOM INTERIOR (100% STEADY) + DAY/NIGHT EXPRESSIONS
+  // LAYER 2: 4K ANIME STUDY ROOM INTERIOR, ENHANCED ROOM DETAILS & PHOTOREALISTIC LAPTOP
   // =========================================================================
   if (roomLayer) {
     ctx.drawImage(roomLayer, cover.dx, cover.dy, cover.dw, cover.dh);
+    drawEnhancedRoomEnvironmentDetails(
+      ctx,
+      cover,
+      astro.solarAltitudeDeg,
+      astro.dayProgress,
+      safeElapsed,
+      clamp(settings.ledGlowStrength / 100, 0, 1)
+    );
+    drawNighttimeDeskLampHardware(ctx, cover, pal.deskLampStrength);
     drawAnimeStudyTableLaptop(
       ctx,
       cover,
       safeElapsed,
       astro.solarAltitudeDeg,
-      settings.ledGlowStrength
+      settings.ledGlowStrength,
+      reducedMotion,
+      liveLaptopState
     );
   }
   if (avatarController) {
@@ -1182,24 +1838,75 @@ export function renderAnimeStudyRoomFrame(
   }
 
   // =========================================================================
-  // LAYER 3: DYNAMIC ROOM ILLUMINATION, SUNBEAMS, LED GLOW & LIVING MICRO-MOTION
+  // LAYER 3: DYNAMIC ROOM ILLUMINATION, LIVE IST CLOCK BEHIND BOY, SUNBEAMS & LED GLOW
   // (Calibrated to preserve the student's natural DARK BROWN complexion accurately!)
   // =========================================================================
   const lightingFactor = settings.roomLightingStrength / 100;
+  let appliedRoomMultiplyColor: RGB | null = null;
 
   // 3A. Gentle ambient room color grading (only darkens/tints softly; NEVER washes out dark-brown skin!)
   if (lightingFactor > 0.01) {
     ctx.save();
     ctx.globalCompositeOperation = 'multiply';
     const multAlpha = pal.ambientRoomAlpha * lightingFactor;
-    // Use neutral-to-cool multiply at night, warm subtle multiply at sunset
     const mColor = lerpRGB([255, 255, 255], pal.ambientRoomTint, multAlpha);
+    appliedRoomMultiplyColor = mColor;
     ctx.fillStyle = rgbStr(mColor);
     ctx.fillRect(0, 0, width, height);
     ctx.restore();
   }
 
-  // 3B. Warm Adaptive Ambient LED Lighting Strips (under shelves & desk cove; intensifies peacefully at twilight/night)
+  // 3B. INTELLIGENT GLASSMORPHISM LIVE IST CLOCK (BEHIND THE BOY OR MOVABLE ANYWHERE)
+  // Drawn self-luminous, followed immediately by stamping the boy's pixel-accurate foreground
+  // head/hair/shoulders on top so the boy naturally appears in front whenever the clock is behind him!
+  if (roomLayer) {
+    drawOversizedWindowISTClock(
+      ctx,
+      width,
+      height,
+      cover,
+      pal,
+      settings,
+      reducedMotion
+    );
+    stampForegroundBoyOverClock(
+      ctx,
+      roomLayer,
+      cover,
+      imgW,
+      imgH,
+      appliedRoomMultiplyColor
+    );
+    // Re-apply subtle daytime smile / nighttime tired facial expression over the stamped head
+    if (avatarController) {
+      avatarController.renderCharacterAndProps(
+        ctx,
+        cover,
+        segmentedRoom,
+        sunWindowX,
+        sunWindowY,
+        astro.solarAltitudeDeg,
+        {
+          subtleWritingMotion: settings.subtleWritingMotion && !isPreview,
+          coffeeSteam: settings.coffeeSteam,
+        }
+      );
+    }
+  }
+
+  // 3C. Warm Nighttime Desk Lamp Primary Study Light (illuminates boy, notebook, books & laptop)
+  if (roomLayer && pal.deskLampStrength > 0.02) {
+    drawNighttimeDeskLampPrimaryLight(
+      ctx,
+      cover,
+      pal.deskLampStrength,
+      safeElapsed,
+      lightingFactor,
+      reducedMotion
+    );
+  }
+
+  // 3D. Warm Adaptive Ambient LED Lighting Strips (under shelves & desk cove; intensifies peacefully at dusk/night)
   if (settings.ledGlowStrength > 0) {
     const ledAlpha = (settings.ledGlowStrength / 100) * pal.ledBoost;
     ctx.save();
@@ -1227,51 +1934,61 @@ export function renderAnimeStudyRoomFrame(
     ctx.restore();
   }
 
-  // Self-luminous laptop screen & keybed glow spilling softly across desk at twilight/night
+  // Self-luminous laptop screen, keybed & "BK NITHILESHVAR" glass desk nameplate glow
   if (roomLayer) {
     drawAnimeLaptopScreenGlow(
       ctx,
       cover,
       safeElapsed,
       astro.solarAltitudeDeg,
-      lightingFactor
+      lightingFactor,
+      reducedMotion,
+      liveLaptopState
     );
   }
 
-  // 3C. Volumetric Sunlight / Moonlight Rays entering through the panoramic window onto the desk
+  // 3D. Volumetric Sunlight / Moonlight Rays entering through the panoramic window onto the desk
+  // Includes gentle organic sunlight modulation (simulating drifting clouds & atmospheric shimmer)
   if (lightingFactor > 0.05 && pal.sunbeamAlpha > 0.01) {
-    const beamAlpha = pal.sunbeamAlpha * lightingFactor;
+    const gentleSunBreath =
+      0.84 +
+      0.11 * Math.sin(safeElapsed * 0.42) +
+      0.05 * Math.cos(safeElapsed * 0.19);
+    const beamAlpha = pal.sunbeamAlpha * lightingFactor * gentleSunBreath;
     const beamOriginX =
       astro.solarAltitudeDeg > -2
         ? clamp(sunWindowX, wx + ww * 0.12, wx + ww * 0.88)
         : wx + lerp(0.18, 0.82, clamp(astro.nightProgress, 0, 1)) * ww;
-    const beamOriginY = wy + wh * 0.25;
-    const dirX = (cover.dx + cover.dw * 0.5 - beamOriginX) * 0.55;
+    const beamOriginY = wy + wh * 0.18;
+    const dirX = (cover.dx + cover.dw * 0.48 - beamOriginX) * 0.58;
 
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
-    for (let r = 0; r < 3; r++) {
-      const spread = (r - 1) * ww * 0.18;
-      const gx1 = beamOriginX + spread;
-      const gx2 = gx1 + dirX + (r - 1) * ww * 0.09;
-      const rayGrad = ctx.createLinearGradient(gx1, beamOriginY, gx2, cover.dy + cover.dh * 0.96);
-      rayGrad.addColorStop(0, rgbStr(pal.sunbeamColor, beamAlpha * 0.72));
-      rayGrad.addColorStop(0.55, rgbStr(pal.sunbeamColor, beamAlpha * 0.28));
+    for (let r = 0; r < 4; r++) {
+      const spread = (r - 1.5) * ww * 0.15;
+      const sway = Math.sin(safeElapsed * 0.28 + r * 1.1) * ww * 0.012;
+      const gx1 = beamOriginX + spread + sway;
+      const gx2 = gx1 + dirX + (r - 1.5) * ww * 0.085;
+      const rayGrad = ctx.createLinearGradient(gx1, beamOriginY, gx2, cover.dy + cover.dh * 0.97);
+      rayGrad.addColorStop(0, rgbStr(pal.sunbeamColor, beamAlpha * 0.78));
+      rayGrad.addColorStop(0.52, rgbStr(pal.sunbeamColor, beamAlpha * 0.32));
       rayGrad.addColorStop(1, rgbStr(pal.sunbeamColor, 0));
 
       ctx.fillStyle = rayGrad;
       ctx.beginPath();
-      ctx.moveTo(gx1 - ww * 0.06, wy);
-      ctx.lineTo(gx1 + ww * 0.08, wy);
-      ctx.lineTo(gx2 + ww * 0.16, cover.dy + cover.dh);
-      ctx.lineTo(gx2 - ww * 0.12, cover.dy + cover.dh);
+      ctx.moveTo(gx1 - ww * 0.055, wy);
+      ctx.lineTo(gx1 + ww * 0.075, wy);
+      ctx.lineTo(gx2 + ww * 0.155, cover.dy + cover.dh);
+      ctx.lineTo(gx2 - ww * 0.115, cover.dy + cover.dh);
       ctx.closePath();
       ctx.fill();
     }
 
-    // Floating sunlit dust motes catching golden window light
-    if (!isPreview && astro.solarAltitudeDeg > -1 && astro.solarAltitudeDeg < 34) {
-      const moteVis = smoothstep(-1, 5, astro.solarAltitudeDeg) * (1 - smoothstep(18, 34, astro.solarAltitudeDeg));
+    // Floating sunlit dust motes catching window light across all daytime & golden hours
+    if (!isPreview && astro.solarAltitudeDeg > -1) {
+      const moteVis =
+        smoothstep(-1, 5, astro.solarAltitudeDeg) *
+        (1 - smoothstep(28, 60, astro.solarAltitudeDeg) * 0.45);
       for (let i = 0; i < assets.dustMotes.length; i++) {
         const m = assets.dustMotes[i];
         m.x += m.vx * settings.animationSpeed * dtSec;
@@ -1282,7 +1999,7 @@ export function renderAnimeStudyRoomFrame(
         const pulse = 0.45 + 0.55 * Math.sin(elapsedSec * 1.4 + m.phase);
         const mx = cover.dx + m.x * cover.dw;
         const my = cover.dy + m.y * cover.dh;
-        ctx.fillStyle = rgbStr(pal.sunbeamColor, moteVis * pulse * 0.42 * lightingFactor);
+        ctx.fillStyle = rgbStr(pal.sunbeamColor, moteVis * pulse * 0.46 * lightingFactor);
         ctx.beginPath();
         ctx.arc(mx, my, m.r, 0, Math.PI * 2);
         ctx.fill();
@@ -1291,7 +2008,7 @@ export function renderAnimeStudyRoomFrame(
     ctx.restore();
   }
 
-  // 3D. Steaming Coffee Mug Animation (follows mug whether resting on shelf OR lifted to sip!)
+  // 3E. Steaming Coffee Mug Animation (follows mug whether resting on shelf OR lifted to sip!)
   if (settings.coffeeSteam) {
     const mugNormX = avatarController ? avatarController.getPose().mugNormX : COFFEE_MUG_NORM.x;
     const mugNormY = avatarController
@@ -1333,7 +2050,7 @@ export function renderAnimeStudyRoomFrame(
     ctx.restore();
   }
 
-  // 3E. Fallback subtle writing glint when segmented avatar layer hasn't initialized yet
+  // 3F. Fallback subtle writing glint when segmented avatar layer hasn't initialized yet
   if (settings.subtleWritingMotion && !isPreview && !(segmentedRoom && avatarController)) {
     const handX = cover.dx + WRITING_HAND_NORM.x * cover.dw;
     const handY = cover.dy + WRITING_HAND_NORM.y * cover.dh;
@@ -1361,7 +2078,7 @@ export function renderAnimeStudyRoomFrame(
     ctx.restore();
   }
 
-  // 3F. Master Brightness Adjustment & Soft Vignette (keeps dashboard HUD text crisp!)
+  // 3G. Master Brightness Adjustment & Soft Vignette (keeps dashboard HUD text crisp!)
   const brightRatio = settings.brightness / 100;
   if (brightRatio < 0.99) {
     ctx.fillStyle = `rgba(0, 0, 0, ${clamp(1 - brightRatio, 0, 0.65).toFixed(3)})`;

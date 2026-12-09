@@ -1203,5 +1203,93 @@ body.zen-mode .dashboard-widget {
   }
 }
 
+/* ================= REAL-TIME IST STUDY ROOM ATMOSPHERE CSS VARIABLES ================= */
+.study-room-atmosphere-root {
+  --study-window-brightness: 1;
+  --study-room-overlay: rgba(186, 230, 255, 0.03);
+  --study-sun-warmth: radial-gradient(ellipse at 52% 24%, rgba(255, 249, 232, 0.12), transparent 66%);
+  --study-lamp-glow-opacity: 0;
+  --study-clock-glow: rgba(56, 189, 248, 0.85);
+  --study-clock-color: #f8fafc;
+  --study-reflection-opacity: 0.12;
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  contain: layout style paint;
+}
 
+.study-room-lighting-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-color: var(--study-room-overlay);
+  transition: background-color 1.8s ease, opacity 1.8s ease;
+}
 
+.study-room-warmth-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: var(--study-sun-warmth);
+  mix-blend-mode: screen;
+  opacity: 0.72;
+  transition: opacity 1.8s ease;
+}
+
+.study-room-lamp-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 52% 44% at 46% 84%,
+    rgba(255, 190, 96, 0.18) 0%,
+    rgba(255, 152, 68, 0.08) 45%,
+    transparent 74%
+  );
+  mix-blend-mode: screen;
+  opacity: var(--study-lamp-glow-opacity);
+  transition: opacity 2.0s ease;
+}
+
+@keyframes studyBrandShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.study-brand-shimmer {
+  background: linear-gradient(
+    110deg,
+    #7dd3fc 0%,
+    #f8fafc 28%,
+    #fde68a 52%,
+    #e0f2fe 76%,
+    #38bdf8 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: studyBrandShimmer 9s ease-in-out infinite;
+  filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.35));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .study-room-lighting-overlay,
+  .study-room-warmth-overlay,
+  .study-room-lamp-overlay {
+    transition: none !important;
+  }
+  .study-brand-shimmer {
+    animation: none !important;
+    background-position: 50% 50%;
+  }
+}
