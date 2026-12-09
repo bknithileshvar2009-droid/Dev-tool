@@ -242,6 +242,7 @@ export default function AnimeStudyRoomWallpaper({
     h: typeof window !== 'undefined' ? window.innerHeight : 900,
   }));
 
+  const [bottomBarOpen, setBottomBarOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [isDraggingClock, setIsDraggingClock] = useState(false);
   const [isResizingClock, setIsResizingClock] = useState(false);
@@ -350,6 +351,69 @@ export default function AnimeStudyRoomWallpaper({
       audioEngineRef.current = null;
     };
   }, []);
+
+  // Global keyboard shortcuts:
+  // - Ctrl+N: toggle the bottom Study Room bar
+  // - E / Ctrl+E: toggle clock Move / Resize edit mode
+  useEffect(() => {
+    const handleShortcutKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      const isEditingText =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+
+      const lower = e.key.toLowerCase();
+
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && lower === 'n') {
+        e.preventDefault();
+        e.stopPropagation();
+        setBottomBarOpen(prev => {
+          if (prev) setPopoverOpen(false);
+          return !prev;
+        });
+        return;
+      }
+
+      if (isEditingText) return;
+
+      if (!e.altKey && !e.shiftKey && lower === 'e') {
+        e.preventDefault();
+        e.stopPropagation();
+        commitSettings(prev => ({ ...prev, clockLocked: !prev.clockLocked }));
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (!settingsRef.current.clockLocked) {
+          commitSettings({ clockLocked: true });
+        }
+        setPopoverOpen(false);
+        setBottomBarOpen(false);
+      }
+    };
+
+    const onToggleClockEdit = () => {
+      commitSettings(prev => ({ ...prev, clockLocked: !prev.clockLocked }));
+    };
+    const onToggleBottomBar = () => {
+      setBottomBarOpen(prev => {
+        if (prev) setPopoverOpen(false);
+        return !prev;
+      });
+    };
+
+    window.addEventListener('keydown', handleShortcutKeyDown, { capture: true });
+    window.addEventListener('study-room:toggle-clock-edit', onToggleClockEdit);
+    window.addEventListener('study-room:toggle-bottom-bar', onToggleBottomBar);
+    return () => {
+      window.removeEventListener('keydown', handleShortcutKeyDown, { capture: true });
+      window.removeEventListener('study-room:toggle-clock-edit', onToggleClockEdit);
+      window.removeEventListener('study-room:toggle-bottom-bar', onToggleBottomBar);
+    };
+  }, [commitSettings]);
 
   const [hudSky, setHudSky] = useState<AnimeStudyRoomSkyState>(() => {
     const now = new Date();
@@ -1011,129 +1075,149 @@ export default function AnimeStudyRoomWallpaper({
         </div>
       )}
 
-      {/* Quiet Bottom-Left Study Room Bar (BK NITHILESHVAR + Live Atmosphere + Quick Actions) */}
-      <div
-        onClick={e => e.stopPropagation()}
-        className="fixed bottom-4 left-4 z-20 max-w-[calc(100vw-2rem)] select-none bg-slate-950/65 backdrop-blur-md border border-white/15 text-white/90 px-3 py-1.5 rounded-xl text-xs flex items-center gap-2 shadow-lg"
-      >
-        <span className="font-bold tracking-wide study-brand-shimmer whitespace-nowrap">
-          BK NITHILESHVAR
-        </span>
-
-        <span className="text-white/30" aria-hidden="true">
-          ·
-        </span>
-
-        <span className="text-amber-200 font-semibold whitespace-nowrap">
-          {hudSky.phaseLabel}
-        </span>
-
-        <span className="text-white/30" aria-hidden="true">
-          ·
-        </span>
-
-        <span className="font-mono tabular-nums text-white font-semibold whitespace-nowrap">
-          {istBadgeTime}
-        </span>
-
-        {localSettings.weatherEnabled && weather.isLive && (
-          <>
-            <span className="hidden sm:inline text-white/30" aria-hidden="true">
-              ·
-            </span>
-            <span className="hidden sm:inline text-[11px] text-sky-200/90 whitespace-nowrap font-mono tabular-nums">
-              {weather.temperatureC !== null ? `${weather.temperatureC}°C ` : ''}
-              {weather.label}
-            </span>
-          </>
-        )}
-
-        <div className="h-3.5 w-px bg-white/15 mx-0.5 shrink-0" aria-hidden="true" />
-
-        {/* Move / Resize Clock */}
-        <button
-          type="button"
-          onClick={handleToggleClockMove}
-          title={localSettings.clockLocked ? 'Move or Resize Live Clock' : 'Fix Live Clock Position & Size'}
-          className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
-            !localSettings.clockLocked
-              ? 'bg-emerald-400 text-slate-950'
-              : 'bg-white/8 hover:bg-white/16 text-white/85 hover:text-white'
-          }`}
+      {/* Study Room Bar (Hidden by default; press Ctrl+N to open/hide) */}
+      {bottomBarOpen && (
+        <div
+          onClick={e => e.stopPropagation()}
+          className="fixed bottom-4 left-4 z-20 max-w-[calc(100vw-2rem)] select-none bg-slate-950/75 backdrop-blur-md border border-white/15 text-white/90 px-3 py-1.5 rounded-xl text-xs flex items-center gap-2 shadow-xl animate-in fade-in slide-in-from-bottom-2 duration-150"
         >
-          {localSettings.clockLocked ? (
+          <span className="font-bold tracking-wide study-brand-shimmer whitespace-nowrap">
+            BK NITHILESHVAR
+          </span>
+
+          <span className="text-white/30" aria-hidden="true">
+            ·
+          </span>
+
+          <span className="text-amber-200 font-semibold whitespace-nowrap">
+            {hudSky.phaseLabel}
+          </span>
+
+          <span className="text-white/30" aria-hidden="true">
+            ·
+          </span>
+
+          <span className="font-mono tabular-nums text-white font-semibold whitespace-nowrap">
+            {istBadgeTime} IST
+          </span>
+
+          {localSettings.weatherEnabled && weather.isLive && (
             <>
-              <Move className="w-3 h-3" />
-              <span className="hidden md:inline">Move / Resize</span>
-            </>
-          ) : (
-            <>
-              <Lock className="w-3 h-3" />
-              <span>Fix Clock</span>
+              <span className="hidden sm:inline text-white/30" aria-hidden="true">
+                ·
+              </span>
+              <span className="hidden sm:inline text-[11px] text-sky-200/90 whitespace-nowrap font-mono tabular-nums">
+                {weather.temperatureC !== null ? `${weather.temperatureC}°C ` : ''}
+                {weather.label}
+              </span>
             </>
           )}
-        </button>
 
-        {/* Quick Ambient Sound Toggle */}
-        <button
-          type="button"
-          onClick={handleQuickSoundToggle}
-          title={
-            isSoundAudible
-              ? `Mute ambient ${localSettings.ambientSound}`
-              : 'Play ambient study sound'
-          }
-          className={`p-1.5 rounded-lg transition cursor-pointer shrink-0 ${
-            isSoundAudible
-              ? 'bg-cyan-400/20 text-cyan-200 border border-cyan-400/40'
-              : 'bg-white/8 hover:bg-white/16 text-white/75 hover:text-white'
-          }`}
-          aria-label="Toggle Ambient Sound"
-        >
-          {isSoundAudible ? (
-            <Volume2 className="w-3.5 h-3.5" />
-          ) : (
-            <VolumeX className="w-3.5 h-3.5" />
-          )}
-        </button>
+          <div className="h-3.5 w-px bg-white/15 mx-0.5 shrink-0" aria-hidden="true" />
 
-        {/* Focus Mode Toggle */}
-        {dashboardContext?.onToggleFocusMode && (
+          {/* Move / Resize Clock (Shortcut: E) */}
           <button
             type="button"
-            onClick={dashboardContext.onToggleFocusMode}
+            onClick={handleToggleClockMove}
             title={
-              dashboardContext.isFocusModeActive
-                ? 'Exit Focus Mode'
-                : 'Enter Calm Focus Mode'
+              localSettings.clockLocked
+                ? 'Move or Resize Live Clock (Shortcut: E)'
+                : 'Fix Live Clock Position & Size (Shortcut: E)'
             }
             className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
-              dashboardContext.isFocusModeActive
-                ? 'bg-emerald-400/25 text-emerald-200 border border-emerald-400/45'
+              !localSettings.clockLocked
+                ? 'bg-emerald-400 text-slate-950'
                 : 'bg-white/8 hover:bg-white/16 text-white/85 hover:text-white'
             }`}
           >
-            <Focus className="w-3 h-3" />
-            <span className="hidden lg:inline">Focus</span>
+            {localSettings.clockLocked ? (
+              <>
+                <Move className="w-3 h-3" />
+                <span className="hidden md:inline">Move / Resize</span>
+              </>
+            ) : (
+              <>
+                <Lock className="w-3 h-3" />
+                <span>Fix Clock</span>
+              </>
+            )}
           </button>
-        )}
 
-        {/* Personalization Popover Toggle */}
-        <button
-          type="button"
-          onClick={() => setPopoverOpen(prev => !prev)}
-          title="Study Room Controls"
-          aria-expanded={popoverOpen}
-          className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
-            popoverOpen
-              ? 'bg-amber-400 text-slate-950'
-              : 'bg-white/8 hover:bg-white/16 text-white/85 hover:text-white'
-          }`}
-        >
-          <SlidersHorizontal className="w-3 h-3" />
-          <span className="hidden sm:inline">Room</span>
-        </button>
-      </div>
+          {/* Quick Ambient Sound Toggle */}
+          <button
+            type="button"
+            onClick={handleQuickSoundToggle}
+            title={
+              isSoundAudible
+                ? `Mute ambient ${localSettings.ambientSound}`
+                : 'Play ambient study sound'
+            }
+            className={`p-1.5 rounded-lg transition cursor-pointer shrink-0 ${
+              isSoundAudible
+                ? 'bg-cyan-400/20 text-cyan-200 border border-cyan-400/40'
+                : 'bg-white/8 hover:bg-white/16 text-white/75 hover:text-white'
+            }`}
+            aria-label="Toggle Ambient Sound"
+          >
+            {isSoundAudible ? (
+              <Volume2 className="w-3.5 h-3.5" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          {/* Focus Mode Toggle */}
+          {dashboardContext?.onToggleFocusMode && (
+            <button
+              type="button"
+              onClick={dashboardContext.onToggleFocusMode}
+              title={
+                dashboardContext.isFocusModeActive
+                  ? 'Exit Focus Mode'
+                  : 'Enter Calm Focus Mode'
+              }
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                dashboardContext.isFocusModeActive
+                  ? 'bg-emerald-400/25 text-emerald-200 border border-emerald-400/45'
+                  : 'bg-white/8 hover:bg-white/16 text-white/85 hover:text-white'
+              }`}
+            >
+              <Focus className="w-3 h-3" />
+              <span className="hidden lg:inline">Focus</span>
+            </button>
+          )}
+
+          {/* Personalization Popover Toggle */}
+          <button
+            type="button"
+            onClick={() => setPopoverOpen(prev => !prev)}
+            title="Study Room Controls"
+            aria-expanded={popoverOpen}
+            className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 ${
+              popoverOpen
+                ? 'bg-amber-400 text-slate-950'
+                : 'bg-white/8 hover:bg-white/16 text-white/85 hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span className="hidden sm:inline">Room</span>
+          </button>
+
+          {/* Hide Bottom Bar (Ctrl+N) */}
+          <button
+            type="button"
+            onClick={() => {
+              setPopoverOpen(false);
+              setBottomBarOpen(false);
+            }}
+            title="Hide Study Room Bar (Ctrl+N)"
+            aria-label="Hide Study Room Bar"
+            className="p-1 rounded-lg bg-white/5 hover:bg-white/15 text-white/65 hover:text-white transition cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Streamlined Compact Personalization Popover */}
       {popoverOpen && (

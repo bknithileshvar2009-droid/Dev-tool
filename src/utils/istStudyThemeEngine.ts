@@ -70,6 +70,7 @@ export interface ISTClockSnapshot {
   prevSsStr: string;
   /** 12-hour display helpers */
   hours12Str: string;
+  prevHours12Str: string;
   period: 'AM' | 'PM';
   /** Full weekday & date formatted via Intl.DateTimeFormat (Asia/Kolkata) */
   weekday: string;
@@ -271,6 +272,9 @@ export function getISTClockSnapshot(date: Date = new Date()): ISTClockSnapshot {
   const prevSsStr = String(prev.s).padStart(2, '0');
 
   const h12 = h % 12 === 0 ? 12 : h % 12;
+  const prevH12 = prev.h % 12 === 0 ? 12 : prev.h % 12;
+  const hours12Str = String(h12).padStart(2, '0');
+  const prevHours12Str = String(prevH12).padStart(2, '0');
   const period: 'AM' | 'PM' = h >= 12 ? 'PM' : 'AM';
   const { weekday, dateOnlyLabel, fullDateLabel } = extractDateLabels(date);
 
@@ -286,12 +290,13 @@ export function getISTClockSnapshot(date: Date = new Date()): ISTClockSnapshot {
     prevHhStr,
     prevMmStr,
     prevSsStr,
-    hours12Str: String(h12).padStart(2, '0'),
+    hours12Str,
+    prevHours12Str,
     period,
     weekday,
     dateOnlyLabel,
     fullDateLabel,
-    compactTimeLabel: `${hhStr}:${mmStr}:${ssStr} IST`,
+    compactTimeLabel: `${hours12Str}:${mmStr}:${ssStr} ${period}`,
   };
 }
 

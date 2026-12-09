@@ -809,8 +809,8 @@ function drawOversizedWindowISTClock(
   ctx.textBaseline = 'middle';
 
   const currChars = [
-    ist.hhStr[0],
-    ist.hhStr[1],
+    ist.hours12Str[0],
+    ist.hours12Str[1],
     ':',
     ist.mmStr[0],
     ist.mmStr[1],
@@ -819,8 +819,8 @@ function drawOversizedWindowISTClock(
     ist.ssStr[1],
   ];
   const prevChars = [
-    ist.prevHhStr[0],
-    ist.prevHhStr[1],
+    ist.prevHours12Str[0],
+    ist.prevHours12Str[1],
     ':',
     ist.prevMmStr[0],
     ist.prevMmStr[1],
@@ -833,6 +833,9 @@ function drawOversizedWindowISTClock(
   const colonSlotW = clockFontSize * 0.34;
   const slotWidths = currChars.map(ch => (ch === ':' ? colonSlotW : digitSlotW));
   const totalClockW = slotWidths.reduce((acc, w) => acc + w, 0);
+  const amPmFontSize = Math.max(10, clockFontSize * 0.23);
+  const amPmSlotW = amPmFontSize * 1.68;
+  const combinedClockW = totalClockW + amPmSlotW;
 
   // Adaptive gradient ensuring crisp readability in every lighting condition & weather
   const numGrad = ctx.createLinearGradient(
@@ -902,7 +905,7 @@ function drawOversizedWindowISTClock(
     ctx.restore();
   };
 
-  let cursorX = centerX - totalClockW * 0.5;
+  let cursorX = centerX - combinedClockW * 0.5;
   for (let i = 0; i < currChars.length; i++) {
     const slotW = slotWidths[i];
     const charX = cursorX + slotW * 0.5;
@@ -926,8 +929,26 @@ function drawOversizedWindowISTClock(
     cursorX += slotW;
   }
 
+  // Crisp 12-hour AM / PM period badge aligned beside seconds
+  ctx.save();
+  ctx.font = `700 ${amPmFontSize.toFixed(1)}px "Plus Jakarta Sans", "Inter", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const amPmX = cursorX + amPmSlotW * 0.54;
+  const amPmY = clockCenterY + clockFontSize * 0.16;
+  ctx.globalAlpha = 0.92 * masterOpacity;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = isBrightSky ? 'rgba(6, 14, 30, 0.52)' : 'rgba(4, 10, 24, 0.48)';
+  ctx.lineWidth = Math.max(1.2, 2.2 * px * scale);
+  ctx.strokeText(ist.period, amPmX, amPmY);
+  ctx.shadowColor = primaryGlowCol;
+  ctx.shadowBlur = 10 * px;
+  ctx.fillStyle = textTint;
+  ctx.fillText(ist.period, amPmX, amPmY);
+  ctx.restore();
+
   // 3. Animated Second Progress Hairline + Full Weekday, Date & IST directly beneath
-  const deckW = totalClockW * 0.88;
+  const deckW = combinedClockW * 0.88;
   const trackY = clockCenterY + clockFontSize * 0.50;
 
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';

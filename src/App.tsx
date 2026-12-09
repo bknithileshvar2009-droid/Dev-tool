@@ -5430,6 +5430,28 @@ export default function App() {
         available: true,
       },
       {
+        id: 'study-room-clock-edit',
+        label: 'Toggle Background Clock Move / Resize Edit',
+        category: 'Studio',
+        shortcut: 'E',
+        action: () => {
+          window.dispatchEvent(new CustomEvent('study-room:toggle-clock-edit'));
+          setCommandMenuOpen(false);
+        },
+        available: isAnimeStudyRoomActive(config.activeWallpaper, config.wallpaperUrl),
+      },
+      {
+        id: 'study-room-bottom-bar',
+        label: 'Open Study Room Quick Bar (Theme, Sound, Controls)',
+        category: 'Studio',
+        shortcut: 'Ctrl+N',
+        action: () => {
+          window.dispatchEvent(new CustomEvent('study-room:toggle-bottom-bar'));
+          setCommandMenuOpen(false);
+        },
+        available: isAnimeStudyRoomActive(config.activeWallpaper, config.wallpaperUrl),
+      },
+      {
         id: 'home',
         label: 'Go to Home (Recenter & Align)',
         category: 'Navigation',
